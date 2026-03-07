@@ -15,6 +15,14 @@ cgrep r handle_auth
 
 작업이 넓거나 애매하면 `cgrep agent plan "..."`를 optional stage 0로 먼저 사용할 수 있습니다.
 
+## 워크플로 원칙
+
+- hot path를 작게 유지합니다: 비슷한 도구를 여러 개 늘어놓기보다 canonical loop 하나를 우선합니다.
+- 범위는 넓히기 전에 먼저 줄입니다: `path` → `glob` → `changed` → `file_type`.
+- 무작정 파일을 많이 읽기보다 구조화된 retrieval을 우선합니다: map 후 locate/expand, 그리고 꼭 필요한 read만 수행합니다.
+- `agent plan`은 기본 시작점이 아니라 선택적 orchestration 단계로 취급합니다.
+- 요청이 noisy/slow/empty/capped 하면 같은 넓은 요청을 반복하지 말고 먼저 re-scope 합니다.
+
 ## 1) 사용 중인 호스트에 설치
 
 ```bash
@@ -56,7 +64,8 @@ cgrep --format json2 --compact agent plan "trace authentication middleware flow"
 
 ## 권장 정책
 
-- 기본 흐름: `map -> search -> read -> definition/references/callers`
+- 기본 흐름: `map -> locate -> expand -> read -> definition/references/callers`
+- `agent plan`은 작업이 넓거나 애매할 때만 선택적으로 사용
 - `-p`, `--glob`, `--changed`로 범위를 먼저 줄이기
 - 에이전트 파싱에는 `--format json2 --compact` 사용
 
