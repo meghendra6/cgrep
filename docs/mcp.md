@@ -22,6 +22,8 @@ cgrep mcp install vscode
 
 Use `cgrep agent plan "..."` as an optional CLI-only stage 0 before this flow when the task is broad or ambiguous. It is a preflight helper, not an MCP tool call.
 
+If a call is noisy, empty, slow, or capped, rescope first with `path` → `glob` → `changed` → `file_type`, then lower `limit` / `context`. For smaller payloads, prefer `profile=agent`.
+
 Supported `mcp install` hosts:
 - `claude-code`
 - `cursor`

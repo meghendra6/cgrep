@@ -16,6 +16,15 @@ cgrep r handle_auth
 Use `cgrep agent plan "..."` as an optional CLI-only stage 0 when the task is broad, ambiguous, or multi-step.
 If `map -> locate -> expand` is already clear, skip plan.
 
+If `locate` is noisy, empty, slow, or the MCP client reports an output cap, rescope first:
+
+1. `path`
+2. `glob`
+3. `changed`
+4. `file_type`
+
+Then lower `limit` / `context`, and prefer `profile=agent` (or CLI `--budget tight`) before widening again.
+
 ## 1) Install for Your Host
 
 ```bash
