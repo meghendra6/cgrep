@@ -596,6 +596,9 @@ fn root_help_mentions_search_first_usage() {
         .stdout(predicate::str::contains("CLI fast path:"))
         .stdout(predicate::str::contains("Agent / MCP fast path:"))
         .stdout(predicate::str::contains(
+            "Optional preflight for broad tasks:",
+        ))
+        .stdout(predicate::str::contains(
             "cgrep s \"token refresh\" -p src/ --glob \"*.rs\"",
         ))
         .stdout(predicate::str::contains("cgrep search -- --literal"))
@@ -615,6 +618,19 @@ fn search_help_clarifies_mode_profile_and_usage_mode_split() {
             "--profile chooses retrieval defaults",
         ))
         .stdout(predicate::str::contains("mode=auto|default"));
+}
+
+#[test]
+fn agent_help_positions_plan_as_optional_cli_only_stage_zero() {
+    let mut cmd = Command::new(assert_cmd::cargo::cargo_bin!("cgrep"));
+    cmd.args(["agent", "--help"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Recommended flow:"))
+        .stdout(predicate::str::contains("Optional fallback / stage 0:"))
+        .stdout(predicate::str::contains("CLI-only preflight"))
+        .stdout(predicate::str::contains("agent locate"))
+        .stdout(predicate::str::contains("agent expand"));
 }
 
 #[test]
