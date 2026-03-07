@@ -2,6 +2,19 @@
 
 Use cgrep to keep AI coding-agent retrieval loops short and deterministic.
 
+## Canonical Agent / MCP fast path
+
+```bash
+cgrep map --depth 2
+ID=$(cgrep agent locate "where token validation happens" --compact | jq -r '.results[0].id')
+cgrep agent expand --id "$ID" -C 8 --compact
+cgrep read src/auth.rs
+cgrep d handle_auth
+cgrep r handle_auth
+```
+
+Use `cgrep agent plan "..."` as an optional stage 0 when the task is broad, ambiguous, or multi-step.
+
 ## 1) Install for Your Host
 
 ```bash
@@ -21,7 +34,8 @@ cgrep agent install opencode
 ## 3) Optional Low-Token Two-Stage Retrieval (CLI)
 
 ```bash
-# Stage 1: locate candidates
+# Stage 1: map or locate candidates
+cgrep map --depth 2
 ID=$(cgrep agent locate "where token validation happens" --compact | jq -r '.results[0].id')
 
 # Stage 2: expand only selected candidate
@@ -39,6 +53,31 @@ Useful options:
 - `--max-candidates <n>`
 - `--budget tight|balanced|full|off`
 - `--path`, `--changed`
+
+## 5) Search `mode` vs retrieval `profile`
+
+When you wire cgrep into an agent or MCP client, keep these separate:
+
+- `mode` = search engine choice
+  - `keyword`
+  - `semantic`
+  - `hybrid`
+- `profile` = retrieval defaults / output ergonomics
+  - `human`
+  - `agent`
+  - `fast`
+
+Example:
+
+```bash
+# Explicit engine
+cgrep --format json2 --compact s "retry budget" --mode keyword
+
+# Agent-friendly retrieval defaults
+cgrep --format json2 --compact s "retry budget" --profile agent -B tight
+```
+
+For MCP compatibility, `mode=auto` and `mode=default` mean “use the current default search behavior.” They are compatibility aliases, not separate engine modes.
 
 ## Recommended Policy
 
@@ -61,4 +100,11 @@ cgrep agent uninstall opencode
 ```bash
 codex mcp list
 cgrep --format json2 --compact s "DispatchKeySet" -p c10/core
+```
+
+MCP sanity examples:
+
+```json
+{"query":"auth flow","mode":"auto"}
+{"query":"auth flow","profile":"agent"}
 ```

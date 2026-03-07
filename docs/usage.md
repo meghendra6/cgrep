@@ -16,20 +16,22 @@
 
 ## Daily Workflow
 
+Human CLI fast path:
+
 ```bash
 # 1) Find candidate files
 cgrep s "authentication middleware" src/
 
-# 2) Jump to implementation
-cgrep d handle_auth
+# 2) Read focused context
+cgrep read src/auth.rs
 
-# 3) Check usage impact
+# 3) Jump to implementation / usage impact
+cgrep d handle_auth
 cgrep r handle_auth
 cgrep c handle_auth
-
-# 4) Read focused context
-cgrep read src/auth.rs
 ```
+
+If the task is broad or ambiguous, use `cgrep agent plan "..."` as an optional stage 0 before this flow.
 
 ## Search Scoping (Most Important)
 
@@ -72,6 +74,29 @@ cgrep s "auth flow" -P human
 cgrep s "auth flow" -P agent -B tight --format json2 --compact
 ```
 
+## `mode` vs `profile` (Important)
+
+- `--mode` chooses the search engine path:
+  - `keyword`
+  - `semantic` (experimental)
+  - `hybrid` (experimental)
+- `--profile` tunes retrieval defaults and payload shape:
+  - `human`
+  - `agent`
+  - `fast`
+
+Examples:
+
+```bash
+# Engine choice
+cgrep s "auth flow" --mode keyword
+
+# Payload / retrieval defaults
+cgrep s "auth flow" --profile agent -B tight --format json2 --compact
+```
+
+Use `profile` when you want more compact, agent-friendly output. Use `mode` only when you intentionally want a specific search engine.
+
 ## Indexing Behavior (Simple)
 
 - `search/read/definition/...` commands can auto-bootstrap index if missing.
@@ -87,6 +112,7 @@ cgrep s "auth flow" -P agent -B tight --format json2 --compact
 cgrep s -- --help
 ```
 
+- `auto` is **not** a CLI search mode. For CLI search, use `keyword|semantic|hybrid`.
 - `semantic` and `hybrid` modes are experimental and require embeddings index.
 
 ## Next

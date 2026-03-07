@@ -4,16 +4,49 @@ Local-first code search for developers and AI coding agents.
 
 Current release: **v1.5.2**
 
+## Canonical Decision Tree
+
+Choose the path that matches your task:
+
+### Human CLI fast path
+
+```bash
+cgrep s "token validation" src/
+cgrep read src/auth.rs
+cgrep d handle_auth
+cgrep r handle_auth
+cgrep c handle_auth
+```
+
+### Agent / MCP fast path
+
+```bash
+cgrep map --depth 2
+ID=$(cgrep agent locate "where token validation happens" --compact | jq -r '.results[0].id')
+cgrep agent expand --id "$ID" -C 8 --compact
+cgrep read src/auth.rs
+cgrep d handle_auth
+cgrep r handle_auth
+```
+
+### Optional stage 0
+
+If the task is broad or ambiguous, start with:
+
+```bash
+cgrep --format json2 --compact agent plan "trace authentication middleware flow"
+```
+
 ## Start Here (2 Minutes)
 
 ```bash
 # Install
 curl -fsSL https://raw.githubusercontent.com/meghendra6/cgrep/main/scripts/install_release.sh | bash
 
-# Search + navigate
+# Human CLI quickstart
 cgrep s "token validation" src/
-cgrep d handle_auth
 cgrep read src/auth.rs
+cgrep d handle_auth
 ```
 
 ## By Goal
@@ -41,6 +74,7 @@ cgrep agent install opencode
 - Required: restart the agent session once.
 - Not required for normal usage: manual `cgrep index` or `cgrep daemon start`.
 - Optional CLI retrieval examples are in [agent.md](./agent.md).
+- Canonical workflow details are mirrored in [usage.md](./usage.md), [agent.md](./agent.md), and [mcp.md](./mcp.md).
 
 ## Benchmark Snapshot (PyTorch, Codex, runs=2)
 
