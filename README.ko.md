@@ -20,18 +20,46 @@ curl -fsSL https://raw.githubusercontent.com/meghendra6/cgrep/main/scripts/insta
 cgrep --help
 ```
 
+## Canonical workflow
+
+하나의 빠른 경로를 선택하세요:
+
+### Human CLI fast path
+
+```bash
+cgrep s "token validation" src/
+cgrep read src/auth.rs
+cgrep d handle_auth
+cgrep r handle_auth
+cgrep c handle_auth
+```
+
+### Agent / MCP fast path
+
+```bash
+cgrep map --depth 2
+ID=$(cgrep agent locate "where token validation happens" --compact | jq -r '.results[0].id')
+cgrep agent expand --id "$ID" -C 8 --compact
+cgrep read src/auth.rs
+cgrep d handle_auth
+cgrep r handle_auth
+```
+
+### Optional stage 0 for broad tasks
+
+작업이 넓거나 애매하면 먼저 `cgrep agent plan "trace authentication middleware flow"`를 사용하세요.
+
 ## 2분 시작
 
 ```bash
 # 선택: 워밍업
 cgrep index
 
-# 일상 검색 흐름
+# Human CLI
 cgrep s "token validation" src/
+cgrep read src/auth.rs
 cgrep d handle_auth
 cgrep r UserService
-cgrep read src/auth.rs
-cgrep map --depth 2
 ```
 
 ## AI 코딩 에이전트
@@ -55,6 +83,7 @@ cgrep agent install opencode
 ### 선택: CLI 조회 예시
 
 ```bash
+cgrep map --depth 2
 ID=$(cgrep agent locate "where token validation happens" --compact | jq -r '.results[0].id')
 cgrep agent expand --id "$ID" -C 8 --compact
 cgrep --format json2 --compact agent plan "trace authentication middleware flow"
