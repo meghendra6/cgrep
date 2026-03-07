@@ -86,6 +86,10 @@ fn budget_defaults(preset: Option<CliBudgetPreset>) -> BudgetDefaults {
 
 fn print_search_advanced_help() {
     println!("Advanced search options:");
+    println!("  -p, --path <path>              Narrow to a subtree before widening");
+    println!("  -g, --glob <pattern>           Keep one file family in scope");
+    println!("  -u, --changed [rev]            Restrict to changed files (default: HEAD)");
+    println!("  -t, --type <lang>              Filter by file type/language");
     println!("  -P, --profile <name>           Presets: human/user, agent/ai, fast/quick");
     println!("  --no-index                     Force scan mode (no index)");
     println!("  --fuzzy                        Fuzzy matching (index mode only)");
@@ -100,6 +104,15 @@ fn print_search_advanced_help() {
     println!("  --suppress-boilerplate         Suppress repeated import/header lines");
     println!("  --explain                      Emit score component breakdown (top results)");
     println!("  --mode semantic|hybrid         Experimental embedding modes (index required)");
+    println!();
+    println!("Mode vs profile:");
+    println!("  --mode keyword|semantic|hybrid Selects the search engine");
+    println!("  --profile <name>               Selects retrieval defaults / payload shape");
+    println!("  MCP cgrep_search accepts mode=auto|default as compatibility aliases");
+    println!();
+    println!("Timeout / output-cap recovery:");
+    println!("  Rescope first with -p/--glob/-u/-t, then lower limit/context.");
+    println!("  For agent/MCP payloads, prefer --profile agent or --budget tight.");
     println!();
     println!("Deprecated mode aliases (compatibility only):");
     println!("  --keyword | --semantic | --hybrid  (use --mode instead)");
@@ -207,7 +220,7 @@ fn main() -> Result<()> {
                     && !cgrep::config::is_builtin_profile(requested);
                 if unknown_profile {
                     eprintln!(
-                        "Warning: unknown profile `{}`. Built-ins: human (aliases: user, developer, dev), agent (aliases: ai, ai-agent, coding-agent, coding_agent), fast (alias: quick).",
+                        "Warning: unknown profile `{}`. Built-ins: human (aliases: user, developer, dev), agent (aliases: ai, ai-agent, coding-agent, coding_agent), fast (alias: quick). If you meant engine selection, use `--mode keyword|semantic|hybrid`.",
                         requested
                     );
                 }
