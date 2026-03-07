@@ -37,6 +37,21 @@ cgrep r handle_auth
 cgrep --format json2 --compact agent plan "trace authentication middleware flow"
 ```
 
+## 워크플로 원칙
+
+이 기본값들은 의도적으로 조금 단호합니다:
+
+1. hot path를 작게 유지합니다.
+2. 범위는 넓히기 전에 먼저 줄입니다.
+3. 무작정 많이 읽기보다 구조화된 retrieval을 우선합니다.
+4. `agent plan`은 작업이 아직 애매할 때만 사용합니다.
+5. noisy/slow/empty/capped 요청은 먼저 re-scope 합니다.
+
+기억할 기본 규칙:
+
+- Human CLI: `search -> read -> definition/references/callers`
+- Agent / MCP: `map -> locate -> expand -> read -> definition/references/callers`
+
 ## 2분 시작
 
 ```bash

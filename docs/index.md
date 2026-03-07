@@ -37,6 +37,21 @@ If the task is broad or ambiguous, start with:
 cgrep --format json2 --compact agent plan "trace authentication middleware flow"
 ```
 
+## Workflow Principles
+
+These defaults are intentionally opinionated:
+
+1. Keep the hot path small.
+2. Narrow scope before widening it.
+3. Prefer structured retrieval over brute-force reading.
+4. Use `agent plan` only when the task is still ambiguous.
+5. Rescope first when a request is noisy, slow, empty, or capped.
+
+Rule of thumb:
+
+- Human CLI: `search -> read -> definition/references/callers`
+- Agent / MCP: `map -> locate -> expand -> read -> definition/references/callers`
+
 ## Start Here (2 Minutes)
 
 ```bash

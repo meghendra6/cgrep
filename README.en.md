@@ -49,6 +49,14 @@ cgrep r handle_auth
 
 Use `cgrep agent plan "trace authentication middleware flow"` first when the task is ambiguous, broad, or multi-step.
 
+## Why this workflow is opinionated
+
+- Keep the hot path small: one fast path beats many overlapping tool choices.
+- Narrow scope before widening: start with `path`, then `glob`, then `changed`, then `file_type`.
+- Read less, but read better: `map -> locate -> expand` should replace brute-force full-file opening whenever possible.
+- Treat `agent plan` as optional: use it only when the task is broad, ambiguous, or multi-step.
+- Recover by rescoping: if a request is noisy, slow, empty, or capped, narrow it instead of retrying the same broad request.
+
 ## Start in 2 minutes
 
 ```bash

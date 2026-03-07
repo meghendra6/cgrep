@@ -16,6 +16,14 @@ cgrep r handle_auth
 Use `cgrep agent plan "..."` as an optional CLI-only stage 0 when the task is broad, ambiguous, or multi-step.
 If `map -> locate -> expand` is already clear, skip plan.
 
+## Workflow Principles
+
+- Keep the hot path small: prefer one canonical loop over many equivalent tool choices.
+- Narrow scope before widening it: `path` → `glob` → `changed` → `file_type`.
+- Prefer structured retrieval over brute-force reading: map first, then locate/expand, then read only what you need.
+- Treat `agent plan` as optional orchestration, not the default starting point.
+- If a request is noisy, slow, empty, or capped, rescope first instead of retrying the same broad request.
+
 ## 1) Install for Your Host
 
 ```bash

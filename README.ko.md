@@ -49,6 +49,14 @@ cgrep r handle_auth
 
 작업이 넓거나 애매하면 먼저 `cgrep agent plan "trace authentication middleware flow"`를 사용하세요.
 
+## 이 워크플로가 일부러 단호한 이유
+
+- hot path를 작게 유지합니다: 겹치는 도구를 많이 늘어놓기보다 빠른 기본 경로 하나가 낫습니다.
+- 범위는 넓히기 전에 먼저 줄입니다: `path` → `glob` → `changed` → `file_type` 순서로 좁힙니다.
+- 파일은 덜 읽되 더 정확하게 읽습니다: 가능하면 무작정 전체 파일을 많이 여는 대신 `map -> locate -> expand`를 우선합니다.
+- `agent plan`은 선택 사항입니다: 작업이 넓거나 애매하거나 여러 단계일 때만 씁니다.
+- 복구는 재시도보다 re-scope가 먼저입니다: noisy/slow/empty/capped 요청은 같은 요청을 반복하지 말고 먼저 범위를 다시 줄입니다.
+
 ## 2분 시작
 
 ```bash

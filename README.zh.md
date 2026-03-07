@@ -49,6 +49,14 @@ cgrep r handle_auth
 
 如果任务范围较大或不够明确，先运行 `cgrep agent plan "trace authentication middleware flow"`。
 
+## 为什么这个工作流是刻意“有主见”的
+
+- 保持 hot path 足够小：与其暴露很多重叠工具，不如先给出一条稳定的快速路径。
+- 先缩小范围，再决定是否放宽：按 `path` → `glob` → `changed` → `file_type` 的顺序收窄。
+- 少读文件，但读得更准：能用 `map -> locate -> expand` 时，就不要回到粗暴地打开大量完整文件。
+- 把 `agent plan` 当作可选项：只在任务很宽泛、含糊或多步骤时使用。
+- 通过重新收窄范围来恢复：遇到 noisy/slow/empty/capped 请求时，先 rescope，不要直接重复同一个宽请求。
+
 ## 2 分钟上手
 
 ```bash
