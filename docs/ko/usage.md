@@ -31,6 +31,8 @@ cgrep c handle_auth
 cgrep read src/auth.rs
 ```
 
+작업이 넓거나 모호하면 위 흐름 전에 `cgrep agent plan "..."`을 선택적 stage 0으로 사용할 수 있습니다.
+
 ## 검색 범위 줄이기 (가장 중요)
 
 ```bash
@@ -50,6 +52,15 @@ cgrep s "evaluate_function" -C 2
 cgrep s "TensorIterator" -m 10
 ```
 
+결과가 너무 많거나, 너무 적거나, 느리거나, 출력 cap에 걸리면 다음 순서로 다시 좁히세요:
+
+1. `-p <path>`
+2. `--glob <pattern>`
+3. `-u [rev]`
+4. `-t <lang>`
+5. `limit` / `context` 줄이기
+6. 에이전트/자동화라면 `--profile agent` 또는 `--budget tight`
+
 ## 에이전트 친화 출력
 
 ```bash
@@ -59,6 +70,39 @@ cgrep --format json2 --compact s "PythonArgParser" -p torch/csrc/utils
 # 점수 분해(keyword 모드)
 cgrep --format json2 --compact s "target_fn" --explain
 ```
+
+## 프로필과 예산
+
+```bash
+# 사람 친화 기본값
+cgrep s "auth flow" -P human
+
+# 에이전트 친화 payload 제어
+cgrep s "auth flow" -P agent -B tight --format json2 --compact
+```
+
+## `mode` vs `profile` (중요)
+
+- `--mode`는 검색 엔진을 고릅니다.
+  - `keyword`
+  - `semantic` (experimental)
+  - `hybrid` (experimental)
+- `--profile`은 retrieval 기본값과 payload 형태를 고릅니다.
+  - `human`
+  - `agent`
+  - `fast`
+
+예시:
+
+```bash
+# 엔진 선택
+cgrep s "auth flow" --mode keyword
+
+# payload / retrieval 기본값
+cgrep s "auth flow" --profile agent -B tight --format json2 --compact
+```
+
+더 compact한 에이전트 출력이 목적이면 `profile`을 쓰고, 특정 검색 엔진을 강제할 때만 `mode`를 쓰세요.
 
 ## 인덱싱 동작 (간단 정리)
 
@@ -76,6 +120,7 @@ cgrep s -- --help
 ```
 
 - `semantic`, `hybrid`는 experimental이며 embeddings 인덱스가 필요합니다.
+- `auto`는 CLI 검색 모드가 아닙니다. CLI 검색에서는 `keyword|semantic|hybrid`를 사용하세요.
 
 ## 다음 문서
 
