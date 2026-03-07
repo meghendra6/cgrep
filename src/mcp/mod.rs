@@ -12,6 +12,7 @@ use notify::{
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
+use std::fs::OpenOptions;
 use std::io::{self, BufRead, Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -27,9 +28,12 @@ const DEFAULT_MCP_MAP_DEPTH: u64 = 2;
 const PIPE_DRAIN_GRACE_MS: u64 = 250;
 const MIN_PIPE_DRAIN_WAIT_MS: u64 = 1_000;
 const AUTO_INDEX_FAILURE_TTL_MS: u64 = 60_000;
-const AUTO_INDEX_REFRESH_DEBOUNCE_MS: u64 = 500;
+// Keep refresh latency well under typical MCP retry loops after a write.
+const AUTO_INDEX_REFRESH_DEBOUNCE_MS: u64 = 250;
 const AUTO_INDEX_REFRESH_FAILURE_TTL_MS: u64 = 60_000;
-const AUTO_INDEX_WATCH_POLL_INTERVAL_MS: u64 = 1_500;
+// Poll backends need a tighter cadence so auto-refresh notices edits within a
+// single MCP request/retry window.
+const AUTO_INDEX_WATCH_POLL_INTERVAL_MS: u64 = 250;
 const AUTO_INDEX_SCOPE_IDLE_TTL_MS: u64 = 15 * 60_000;
 static AUTO_INDEX_FAILURES: OnceLock<Mutex<HashMap<String, Instant>>> = OnceLock::new();
 static AUTO_INDEX_SCOPE_STATES: OnceLock<Mutex<HashMap<String, AutoIndexScopeState>>> =
@@ -309,7 +313,16 @@ fn tool_search(args: &Value) -> Result<String, String> {
     cmd.push("--".to_string());
     cmd.push(query.to_string());
 
-    run_cgrep(&cmd, cwd)
+    let output = run_cgrep(&cmd, cwd)?;
+    if auto_index
+        && !force_scan_from_bootstrap
+        && search_output_has_no_results(&output)
+        && maybe_refresh_existing_index_on_miss(cwd, path)?
+    {
+        return run_cgrep(&cmd, cwd);
+    }
+
+    Ok(output)
 }
 
 fn tool_agent_locate(args: &Value) -> Result<String, String> {
@@ -827,7 +840,7 @@ fn clear_bootstrap_failure(search_root: &Path) {
 }
 
 fn maybe_refresh_existing_index(cwd: Option<&str>, index_scope: &Path) -> Result<bool, String> {
-    if !should_attempt_index_refresh(index_scope) {
+    if !should_attempt_index_refresh(index_scope, true) {
         return Ok(false);
     }
     match run_index_for_scope(cwd, index_scope) {
@@ -842,7 +855,31 @@ fn maybe_refresh_existing_index(cwd: Option<&str>, index_scope: &Path) -> Result
     }
 }
 
-fn should_attempt_index_refresh(index_scope: &Path) -> bool {
+fn maybe_refresh_existing_index_on_miss(
+    cwd: Option<&str>,
+    path: Option<&str>,
+) -> Result<bool, String> {
+    let search_root = resolve_search_root(cwd, path)?;
+    let Some(existing_index_root) = cgrep::utils::find_index_root(&search_root) else {
+        return Ok(false);
+    };
+    let index_scope = existing_index_root.root;
+    if !should_attempt_index_refresh(&index_scope, false) {
+        return Ok(false);
+    }
+    match run_index_for_scope(cwd, &index_scope) {
+        Ok(_) => {
+            record_scope_refresh_result(&index_scope, true);
+            Ok(true)
+        }
+        Err(_) => {
+            record_scope_refresh_result(&index_scope, false);
+            Ok(false)
+        }
+    }
+}
+
+fn should_attempt_index_refresh(index_scope: &Path, require_dirty: bool) -> bool {
     let now = Instant::now();
     let key = index_scope.display().to_string();
     let refresh_debounce = Duration::from_millis(AUTO_INDEX_REFRESH_DEBOUNCE_MS);
@@ -871,7 +908,9 @@ fn should_attempt_index_refresh(index_scope: &Path) -> bool {
         return false;
     }
 
-    let should_refresh = if state.has_watcher {
+    let should_refresh = if !require_dirty {
+        true
+    } else if state.has_watcher {
         state.dirty.load(Ordering::Acquire)
     } else {
         // If watcher setup fails, keep correctness by refreshing opportunistically.
@@ -1051,6 +1090,7 @@ fn resolve_search_mode_profile(args: &Value) -> Result<(Option<String>, Option<S
     if let Some(raw_mode) = raw_mode {
         match raw_mode.to_ascii_lowercase().as_str() {
             "keyword" | "semantic" | "hybrid" => mode = Some(raw_mode.to_ascii_lowercase()),
+            "auto" | "default" => {}
             "fast" | "quick" => {
                 if profile.is_none() {
                     profile = Some("fast".to_string());
@@ -1068,8 +1108,9 @@ fn resolve_search_mode_profile(args: &Value) -> Result<(Option<String>, Option<S
             }
             _ => {
                 return Err(format!(
-                    "invalid search mode `{}`. Use mode `keyword|semantic|hybrid`, \
-or pass profile `fast|agent|human` via `profile`.",
+                    "invalid search mode `{}`. Use mode `keyword|semantic|hybrid` to choose the search engine, \
+use mode `auto|default` to keep the default search behavior, \
+or pass profile `fast|agent|human` via `profile` for retrieval presets.",
                     raw_mode
                 ));
             }
@@ -1095,6 +1136,8 @@ fn run_cgrep(args: &[String], cwd: Option<&str>) -> Result<String, String> {
     let mut child = command
         .spawn()
         .map_err(|e| format!("failed to execute cgrep: {}", e))?;
+    let child_pid = child.id();
+    trace_child_lifecycle("spawn", child_pid, args);
     let stdout = child
         .stdout
         .take()
@@ -1120,6 +1163,7 @@ fn run_cgrep(args: &[String], cwd: Option<&str>) -> Result<String, String> {
                 Err(err) => {
                     let _ = child.kill();
                     let _ = child.wait();
+                    trace_child_lifecycle("reaped", child_pid, args);
                     drain_pipe_reader(&stdout_reader);
                     drain_pipe_reader(&stderr_reader);
                     return Err(err);
@@ -1133,6 +1177,7 @@ fn run_cgrep(args: &[String], cwd: Option<&str>) -> Result<String, String> {
                 Err(err) => {
                     let _ = child.kill();
                     let _ = child.wait();
+                    trace_child_lifecycle("reaped", child_pid, args);
                     drain_pipe_reader(&stdout_reader);
                     drain_pipe_reader(&stderr_reader);
                     return Err(err);
@@ -1141,11 +1186,15 @@ fn run_cgrep(args: &[String], cwd: Option<&str>) -> Result<String, String> {
         }
 
         match child.try_wait() {
-            Ok(Some(status)) => break status,
+            Ok(Some(status)) => {
+                trace_child_lifecycle("reaped", child_pid, args);
+                break status;
+            }
             Ok(None) => {
                 if started_at.elapsed() >= timeout {
                     let _ = child.kill();
                     let _ = child.wait();
+                    trace_child_lifecycle("reaped", child_pid, args);
                     drain_pipe_reader(&stdout_reader);
                     drain_pipe_reader(&stderr_reader);
                     return Err(format!(
@@ -1158,6 +1207,7 @@ fn run_cgrep(args: &[String], cwd: Option<&str>) -> Result<String, String> {
             Err(err) => {
                 let _ = child.kill();
                 let _ = child.wait();
+                trace_child_lifecycle("reaped", child_pid, args);
                 drain_pipe_reader(&stdout_reader);
                 drain_pipe_reader(&stderr_reader);
                 return Err(format!("failed to wait for cgrep: {err}"));
@@ -1278,6 +1328,24 @@ fn output_drain_wait(timeout: Duration, started_at: Instant) -> Duration {
     remaining.max(Duration::from_millis(MIN_PIPE_DRAIN_WAIT_MS))
 }
 
+fn trace_child_lifecycle(event: &str, pid: u32, args: &[String]) {
+    let Some(path) = std::env::var_os("CGREP_MCP_CHILD_TRACE_FILE") else {
+        return;
+    };
+    let Ok(mut file) = OpenOptions::new().create(true).append(true).open(path) else {
+        return;
+    };
+    let joined_args = args.join("\u{1f}");
+    let _ = writeln!(file, "{event}\t{pid}\t{joined_args}");
+}
+
+fn search_output_has_no_results(output: &str) -> bool {
+    serde_json::from_str::<Value>(output)
+        .ok()
+        .and_then(|payload| payload.get("results").and_then(Value::as_array).cloned())
+        .is_some_and(|results| results.is_empty())
+}
+
 fn mcp_tool_timeout() -> Duration {
     let timeout_ms = std::env::var("CGREP_MCP_TOOL_TIMEOUT_MS")
         .ok()
@@ -1320,8 +1388,8 @@ fn tool_definitions() -> Vec<Value> {
                     "suppress_boilerplate": { "type": "boolean" },
                     "auto_index": { "type": "boolean" },
                     "changed": { "oneOf": [{ "type": "boolean" }, { "type": "string" }] },
-                    "mode": { "type": "string", "description": "Search mode (`keyword|semantic|hybrid`). Legacy aliases `fast|quick|agent|ai|human|user` are treated as profiles." },
-                    "profile": { "type": "string", "description": "Search profile (`fast|quick|agent|ai|human|user`)." },
+                    "mode": { "type": "string", "description": "Search engine (`keyword|semantic|hybrid`). `auto|default` keep the current default search behavior. Legacy aliases `fast|quick|agent|ai|human|user` are treated as profiles." },
+                    "profile": { "type": "string", "description": "Retrieval preset (`fast|quick|agent|ai|human|user`); does not choose the search engine." },
                     "regex": { "type": "boolean" },
                     "case_sensitive": { "type": "boolean" },
                     "no_index": { "type": "boolean" },

@@ -6,19 +6,18 @@
 //! wrap this core guidance for their own file format.
 
 const CORE_FLOW: &str =
-    "- Prefer structured flow: `map -> search -> read -> definition/references/callers`.\n\
-- In MCP/Codex loops, prefer `cgrep_agent_locate -> cgrep_agent_expand`; use `cgrep_search` only when locate/expand is insufficient.\n\
-- Scope early with `-p`, `--glob`, `--changed`.\n\
-- Keep outputs deterministic for agents: `--format json2 --compact`.\n\
-- Use `agent locate` then `agent expand` for low-token loops.\n";
+    "- Canonical overview: `map -> search -> read -> definition/references/callers`.\n\
+- Human CLI fast path: `search -> read -> definition/references/callers`.\n\
+- Agent/MCP fast path: `map -> agent locate -> agent expand -> read -> definition/references/callers`.\n\
+- Optional stage 0: `cgrep agent plan` for broad tasks.\n\
+- Prefer `cgrep_agent_locate -> cgrep_agent_expand` in MCP loops.\n\
+- Scope early with `-p`, `--glob`, `--changed`; use `--format json2 --compact` for agent output.\n";
 
 const CORE_EXAMPLES: &str = "```bash\n\
-cgrep i\n\
-cgrep map --depth 2\n\
 cgrep s \"authentication flow\" -p src/\n\
-cgrep d handleAuth\n\
-cgrep r UserService -M auto\n\
 cgrep read src/auth.rs\n\
+cgrep d handleAuth\n\
+cgrep map --depth 2\n\
 ID=$(cgrep agent locate \"token validation\" --compact | jq -r '.results[0].id')\n\
 cgrep agent expand --id \"$ID\" -C 8 --compact\n\
 ```";
@@ -119,7 +118,6 @@ pub(crate) fn cursor_rule() -> String {
     let cursor_examples = "```bash\n\
 cgrep map --depth 2\n\
 cgrep s \"authentication flow\" -p src/\n\
-cgrep d handleAuth\n\
 ID=$(cgrep agent locate \"token validation\" --compact | jq -r '.results[0].id')\n\
 cgrep agent expand --id \"$ID\" -C 8 --compact\n\
 ```";

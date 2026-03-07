@@ -22,6 +22,11 @@ fn search_help_advanced_prints_hidden_options() {
         .assert()
         .success()
         .stdout(predicate::str::contains("Advanced search options:"))
+        .stdout(predicate::str::contains("-p, --path <path>"))
+        .stdout(predicate::str::contains("--glob <pattern>"))
+        .stdout(predicate::str::contains("--changed [rev]"))
+        .stdout(predicate::str::contains("--type <lang>"))
+        .stdout(predicate::str::contains("Mode vs profile:"))
         .stdout(predicate::str::contains("--max-total-chars"));
 }
 
@@ -588,9 +593,28 @@ fn root_help_mentions_search_first_usage() {
         .assert()
         .success()
         .stdout(predicate::str::contains("cgrep [OPTIONS] <COMMAND>"))
-        .stdout(predicate::str::contains("Search quickstart:"))
-        .stdout(predicate::str::contains("cgrep s \"token refresh\" src/"))
-        .stdout(predicate::str::contains("cgrep search -- --literal"));
+        .stdout(predicate::str::contains("CLI fast path:"))
+        .stdout(predicate::str::contains("Agent / MCP fast path:"))
+        .stdout(predicate::str::contains(
+            "cgrep s \"token refresh\" -p src/ --glob \"*.rs\"",
+        ))
+        .stdout(predicate::str::contains("cgrep search -- --literal"))
+        .stdout(predicate::str::contains("Mode vs profile:"))
+        .stdout(predicate::str::contains("mode=auto|default"));
+}
+
+#[test]
+fn search_help_clarifies_mode_profile_and_usage_mode_split() {
+    let mut cmd = Command::new(assert_cmd::cargo::cargo_bin!("cgrep"));
+    cmd.args(["search", "--help"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Mode vs profile:"))
+        .stdout(predicate::str::contains("--mode chooses the search engine"))
+        .stdout(predicate::str::contains(
+            "--profile chooses retrieval defaults",
+        ))
+        .stdout(predicate::str::contains("mode=auto|default"));
 }
 
 #[test]
@@ -825,7 +849,9 @@ fn search_help_includes_grep_transition_examples() {
         .stdout(predicate::str::contains("--include"))
         .stdout(predicate::str::contains("--exclude-dir"))
         .stdout(predicate::str::contains("--no-ignore"))
-        .stdout(predicate::str::contains("cgrep s \"token refresh\" src/"));
+        .stdout(predicate::str::contains(
+            "cgrep s \"token refresh\" -p src/",
+        ));
 }
 
 #[test]

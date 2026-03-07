@@ -2,6 +2,7 @@
 
 use assert_cmd::Command;
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Stdio};
@@ -78,6 +79,41 @@ fn resolved_paths(payload: &Value) -> Vec<String> {
         .collect()
 }
 
+fn assert_child_trace_balanced(trace_path: &std::path::Path, expected_arg: &str) {
+    let trace = fs::read_to_string(trace_path).expect("read child trace");
+    let mut counts: HashMap<u32, (usize, usize)> = HashMap::new();
+
+    for line in trace.lines() {
+        let mut parts = line.splitn(3, '\t');
+        let event = parts.next().unwrap_or_default();
+        let pid = parts
+            .next()
+            .and_then(|raw| raw.parse::<u32>().ok())
+            .expect("trace pid");
+        let args = parts.next().unwrap_or_default();
+        if !args.contains(expected_arg) {
+            continue;
+        }
+        let entry = counts.entry(pid).or_insert((0, 0));
+        match event {
+            "spawn" => entry.0 += 1,
+            "reaped" => entry.1 += 1,
+            other => panic!("unexpected trace event: {other}"),
+        }
+    }
+
+    assert!(
+        !counts.is_empty(),
+        "expected traced MCP child entries for argument {expected_arg}"
+    );
+    for (pid, (spawned, reaped)) in counts {
+        assert_eq!(
+            spawned, reaped,
+            "unbalanced child lifecycle trace for pid {pid}: spawned={spawned}, reaped={reaped}"
+        );
+    }
+}
+
 #[test]
 fn mcp_initialize_and_list_tools() {
     let dir = TempDir::new().expect("tempdir");
@@ -146,6 +182,19 @@ fn mcp_initialize_and_list_tools() {
     assert!(cgrep_search["inputSchema"]["properties"]["no_recursive"].is_object());
     assert!(cgrep_search["inputSchema"]["properties"]["no_ignore"].is_object());
     assert!(cgrep_search["inputSchema"]["properties"]["quiet"].is_object());
+    assert!(cgrep_search["inputSchema"]["properties"]["mode"]["enum"].is_null());
+    assert!(
+        cgrep_search["inputSchema"]["properties"]["mode"]["description"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("`auto|default`")
+    );
+    assert!(
+        cgrep_search["inputSchema"]["properties"]["profile"]["description"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("does not choose the search engine")
+    );
 
     let cgrep_read = tools_array
         .iter()
@@ -353,6 +402,151 @@ fn mcp_search_accepts_legacy_mode_alias_fast() {
 }
 
 #[test]
+fn mcp_search_accepts_auto_mode_as_default() {
+    let dir = TempDir::new().expect("tempdir");
+    write_file(
+        &dir.path().join("src/lib.rs"),
+        "pub fn auto_mode_marker() {}\n",
+    );
+
+    let mut index_cmd = Command::new(assert_cmd::cargo::cargo_bin!("cgrep"));
+    index_cmd
+        .current_dir(dir.path())
+        .args(["index", "--embeddings", "off"])
+        .assert()
+        .success();
+
+    let mut mcp = McpProc::spawn(dir.path());
+    let _ = mcp.call(json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {}
+    }));
+
+    let search = mcp.call(json!({
+        "jsonrpc": "2.0",
+        "id": 2,
+        "method": "tools/call",
+        "params": {
+            "name": "cgrep_search",
+            "arguments": {
+                "query": "auto_mode_marker",
+                "path": "src",
+                "mode": "auto"
+            }
+        }
+    }));
+    assert_ne!(search["result"]["isError"], true);
+    let text = search["result"]["content"][0]["text"]
+        .as_str()
+        .expect("search text");
+    let payload: Value = serde_json::from_str(text).expect("json");
+    assert_eq!(payload["meta"]["search_mode"], "keyword");
+    assert!(payload["results"]
+        .as_array()
+        .map(|arr| !arr.is_empty())
+        .unwrap_or(false));
+
+    mcp.stop();
+}
+
+#[test]
+fn mcp_search_accepts_default_mode_as_default() {
+    let dir = TempDir::new().expect("tempdir");
+    write_file(
+        &dir.path().join("src/lib.rs"),
+        "pub fn default_mode_marker() {}\n",
+    );
+
+    let mut index_cmd = Command::new(assert_cmd::cargo::cargo_bin!("cgrep"));
+    index_cmd
+        .current_dir(dir.path())
+        .args(["index", "--embeddings", "off"])
+        .assert()
+        .success();
+
+    let mut mcp = McpProc::spawn(dir.path());
+    let _ = mcp.call(json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {}
+    }));
+
+    let search = mcp.call(json!({
+        "jsonrpc": "2.0",
+        "id": 2,
+        "method": "tools/call",
+        "params": {
+            "name": "cgrep_search",
+            "arguments": {
+                "query": "default_mode_marker",
+                "path": "src",
+                "mode": "default"
+            }
+        }
+    }));
+    assert_ne!(search["result"]["isError"], true);
+    let text = search["result"]["content"][0]["text"]
+        .as_str()
+        .expect("search text");
+    let payload: Value = serde_json::from_str(text).expect("json");
+    assert_eq!(payload["meta"]["search_mode"], "keyword");
+    assert!(payload["results"]
+        .as_array()
+        .map(|arr| !arr.is_empty())
+        .unwrap_or(false));
+
+    mcp.stop();
+}
+
+#[test]
+fn mcp_search_reaps_traced_child_processes_after_success() {
+    let dir = TempDir::new().expect("tempdir");
+    write_file(
+        &dir.path().join("src/lib.rs"),
+        "pub fn traced_search_marker() {}\n",
+    );
+
+    let mut index_cmd = Command::new(assert_cmd::cargo::cargo_bin!("cgrep"));
+    index_cmd
+        .current_dir(dir.path())
+        .args(["index", "--embeddings", "off"])
+        .assert()
+        .success();
+
+    let trace_path = dir.path().join("mcp-child-trace.log");
+    let trace_path_str = trace_path.to_string_lossy().into_owned();
+    let envs = [("CGREP_MCP_CHILD_TRACE_FILE", trace_path_str.as_str())];
+    let mut mcp = McpProc::spawn_with_env(dir.path(), &envs);
+    let _ = mcp.call(json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {}
+    }));
+
+    let search = mcp.call(json!({
+        "jsonrpc": "2.0",
+        "id": 2,
+        "method": "tools/call",
+        "params": {
+            "name": "cgrep_search",
+            "arguments": {
+                "query": "traced_search_marker",
+                "path": "src",
+                "no_index": true
+            }
+        }
+    }));
+    assert_ne!(search["result"]["isError"], true);
+
+    mcp.stop();
+    assert_child_trace_balanced(&trace_path, "\u{1f}search\u{1f}");
+}
+
+#[test]
 fn mcp_search_rejects_unknown_mode_with_actionable_message() {
     let dir = TempDir::new().expect("tempdir");
     write_file(
@@ -386,6 +580,7 @@ fn mcp_search_rejects_unknown_mode_with_actionable_message() {
         .as_str()
         .unwrap_or_default();
     assert!(err.contains("invalid search mode"));
+    assert!(err.contains("auto|default"));
     assert!(err.contains("profile"));
 
     mcp.stop();
@@ -1067,7 +1262,17 @@ fn mcp_rejects_relative_scope_without_cwd_when_server_runs_from_root() {
 #[test]
 fn mcp_tool_call_times_out_when_child_exceeds_timeout_budget() {
     let dir = TempDir::new().expect("tempdir");
-    let mut mcp = McpProc::spawn_with_env(dir.path(), &[("CGREP_MCP_TOOL_TIMEOUT_MS", "1")]);
+    for idx in 0..2_000 {
+        let path = dir.path().join(format!("src/timeout_{idx:04}.rs"));
+        write_file(&path, "pub fn timeout_probe() {}\n");
+    }
+    let trace_path = dir.path().join("mcp-child-timeout-trace.log");
+    let trace_path_str = trace_path.to_string_lossy().into_owned();
+    let envs = [
+        ("CGREP_MCP_TOOL_TIMEOUT_MS", "1"),
+        ("CGREP_MCP_CHILD_TRACE_FILE", trace_path_str.as_str()),
+    ];
+    let mut mcp = McpProc::spawn_with_env(dir.path(), &envs);
     let _ = mcp.call(json!({
         "jsonrpc": "2.0",
         "id": 1,
@@ -1082,8 +1287,9 @@ fn mcp_tool_call_times_out_when_child_exceeds_timeout_budget() {
         "params": {
             "name": "cgrep_map",
             "arguments": {
-                "path": "/",
-                "depth": 1
+                "path": ".",
+                "depth": 4,
+                "cwd": dir.path().to_string_lossy().to_string()
             }
         }
     }));
@@ -1094,6 +1300,7 @@ fn mcp_tool_call_times_out_when_child_exceeds_timeout_budget() {
         .contains("timed out"));
 
     mcp.stop();
+    assert_child_trace_balanced(&trace_path, "\u{1f}map\u{1f}");
 }
 
 #[test]

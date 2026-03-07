@@ -32,7 +32,13 @@ pub fn install() -> Result<()> {
     }
 
     print_install_success("Cursor");
-    crate::mcp::install::install(McpHost::Cursor).context("Failed to install Cursor MCP config")?;
+    if let Err(err) = crate::mcp::install::install(McpHost::Cursor) {
+        eprintln!("Warning: Cursor MCP config was not updated automatically.");
+        eprintln!("  {err:#}");
+        eprintln!(
+            "  You can rerun `cgrep mcp install cursor` from an environment that can write to ~/.cursor."
+        );
+    }
     Ok(())
 }
 
@@ -47,8 +53,13 @@ pub fn uninstall() -> Result<()> {
         println!("Cursor rule not found");
     }
 
-    crate::mcp::install::uninstall(McpHost::Cursor)
-        .context("Failed to remove Cursor MCP config")?;
+    if let Err(err) = crate::mcp::install::uninstall(McpHost::Cursor) {
+        eprintln!("Warning: Cursor MCP config was not removed automatically.");
+        eprintln!("  {err:#}");
+        eprintln!(
+            "  You can rerun `cgrep mcp uninstall cursor` from an environment that can write to ~/.cursor."
+        );
+    }
 
     Ok(())
 }

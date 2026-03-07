@@ -17,7 +17,7 @@ use clap_complete::Shell;
     about,
     long_about = None,
     override_usage = "cgrep [OPTIONS] <COMMAND>",
-    after_help = "Search quickstart:\n  cgrep s \"token refresh\" src/\n  cgrep search -r --include '**/*.rs' needle src/\n\nLiteral query tips:\n  cgrep search -- --literal\n  cgrep s read\n\nScenario presets:\n  cgrep s \"auth flow\" -P user\n  cgrep s \"auth flow\" -P ai -B tight --format json2 --compact"
+    after_help = "CLI fast path:\n  cgrep s \"token refresh\" -p src/ --glob \"*.rs\"\n  cgrep read src/auth.rs\n  cgrep d handle_auth\n  cgrep r AuthService -M auto\n\nAgent / MCP fast path:\n  cgrep map -p src/ --depth 2\n  cgrep --format json2 --compact agent locate \"token validation\" -p src/ -u\n  cgrep --format json2 --compact agent expand --id <ID> -C 8\n  cgrep read src/auth.rs\n\nAgent / MCP setup:\n  cgrep agent install codex\n  cgrep mcp install cursor\n  cgrep --format json2 --compact agent plan \"trace auth flow\" -p src/\n\nLiteral query tips:\n  cgrep search -- --literal\n  cgrep s -- --help\n  cgrep s read\n\nScope narrowing / rescope:\n  -p src/              narrow to a subtree first\n  --glob \"*.rs\"       keep one file family\n  -u HEAD              changed files only\n  -t rust              file-type filter\n\nMode vs profile:\n  cgrep s \"auth flow\" -M keyword    # search engine\n  cgrep s \"auth flow\" -P agent      # retrieval preset\n  cgrep r UserService -M auto        # usage lookup mode\n  MCP cgrep_search accepts mode=auto|default to keep the default search behavior"
 )]
 pub struct Cli {
     /// Output format (text or json)
@@ -86,7 +86,10 @@ pub enum AgentProvider {
 #[derive(Subcommand, Debug)]
 pub enum AgentCommands {
     /// Stage 1: locate candidate code regions with minimal payload
-    #[command(visible_aliases = ["l", "loc"])]
+    #[command(
+        visible_aliases = ["l", "loc"],
+        after_help = "Examples:\n  cgrep --format json2 --compact agent locate \"token validation\" -p src/\n  cgrep agent locate \"retry budget\" -u\n\nNext step:\n  Expand the best result with: cgrep --format json2 --compact agent expand --id <ID> -C 8"
+    )]
     Locate {
         /// Search query (natural language or keywords)
         query: String,
@@ -113,7 +116,10 @@ pub enum AgentCommands {
     },
 
     /// Stage 2: expand selected locate result IDs into richer context
-    #[command(visible_aliases = ["x", "ex"])]
+    #[command(
+        visible_aliases = ["x", "ex"],
+        after_help = "Examples:\n  cgrep --format json2 --compact agent expand --id abc123 -C 8\n  cgrep agent expand --id abc123 --id def456 -C 4\n\nTip:\n  Run `agent locate` first and expand only the IDs you want to inspect."
+    )]
     Expand {
         /// Result ID from `agent locate` (repeatable)
         #[arg(long = "id", required = true)]
@@ -129,7 +135,10 @@ pub enum AgentCommands {
     },
 
     /// Stage 0: deterministic orchestration plan across map/locate/expand
-    #[command(visible_aliases = ["p", "pl"])]
+    #[command(
+        visible_aliases = ["p", "pl"],
+        after_help = "Examples:\n  cgrep --format json2 --compact agent plan \"trace authentication middleware flow\"\n  cgrep agent plan \"review retry handling\" -p src/ -u\n\nUse plan when you want a deterministic map -> locate -> expand workflow."
+    )]
     Plan {
         /// Task or question to plan for
         query: String,
@@ -164,14 +173,20 @@ pub enum AgentCommands {
     },
 
     /// Install cgrep instructions for an AI agent provider
-    #[command(visible_aliases = ["add"])]
+    #[command(
+        visible_aliases = ["add"],
+        after_help = "Examples:\n  cgrep agent install codex\n  cgrep agent install claude-code\n\nThis is the easiest path for supported agents because it installs cgrep usage instructions and MCP wiring where available."
+    )]
     Install {
         #[arg(value_enum)]
         provider: AgentProvider,
     },
 
     /// Uninstall cgrep instructions for an AI agent provider
-    #[command(visible_aliases = ["rm"])]
+    #[command(
+        visible_aliases = ["rm"],
+        after_help = "Examples:\n  cgrep agent uninstall codex\n  cgrep agent uninstall cursor"
+    )]
     Uninstall {
         #[arg(value_enum)]
         provider: AgentProvider,
@@ -258,18 +273,27 @@ pub enum McpHost {
 #[derive(Subcommand, Debug)]
 pub enum McpCommands {
     /// Run cgrep as an MCP stdio server
-    #[command(visible_aliases = ["run"])]
+    #[command(
+        visible_aliases = ["run"],
+        after_help = "Debug example:\n  printf '%s\\n' '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}' | cgrep mcp serve"
+    )]
     Serve,
 
     /// Install cgrep MCP server config for a host
-    #[command(visible_aliases = ["add"])]
+    #[command(
+        visible_aliases = ["add"],
+        after_help = "Examples:\n  cgrep mcp install cursor\n  cgrep mcp install vscode\n\nTip:\n  For Codex / Claude Code / Cursor / Copilot / OpenCode, prefer `cgrep agent install <provider>` first when available."
+    )]
     Install {
         #[arg(value_enum)]
         host: McpHost,
     },
 
     /// Remove cgrep MCP server config from a host
-    #[command(visible_aliases = ["rm"])]
+    #[command(
+        visible_aliases = ["rm"],
+        after_help = "Examples:\n  cgrep mcp uninstall cursor\n  cgrep mcp uninstall vscode"
+    )]
     Uninstall {
         #[arg(value_enum)]
         host: McpHost,
@@ -281,7 +305,7 @@ pub enum Commands {
     /// Full-text search with BM25 ranking
     #[command(
         visible_aliases = ["s", "find", "q"],
-        after_help = "Examples:\n  cgrep s \"token refresh\" src/\n  cgrep search -r --no-ignore \"auth flow\" src/\n  cgrep search \"retry\" -p src/ -C 2"
+        after_help = "Examples:\n  cgrep s \"token refresh\" -p src/\n  cgrep search -r --no-ignore \"auth flow\" src/\n  cgrep --format json2 --compact s \"retry budget\" -p src/ -C 2\n\nScope narrowing / rescope:\n  -p src/              narrow to a subtree first\n  --glob \"*.rs\"       keep one file family\n  -u HEAD              changed files only\n  -t rust              file-type filter\n  If CLI/MCP says timeout or output cap, rescope first, then lower limit/context or switch to --profile agent / --budget tight.\n\nMode vs profile:\n  --mode chooses the search engine: keyword|semantic|hybrid\n  --profile chooses retrieval defaults: human|agent|fast\n  MCP cgrep_search also accepts mode=auto|default to keep the default search behavior\n\nFollow-up flow:\n  cgrep read src/retry.rs\n  cgrep d handle_retry\n  cgrep r RetryBudget -M auto"
     )]
     Search {
         /// Search query (natural language or keywords)
@@ -352,7 +376,7 @@ pub enum Commands {
         #[arg(short = 'B', long, value_enum, help_heading = "Core")]
         budget: Option<CliBudgetPreset>,
 
-        /// Use a preset profile (human/user, agent/ai, fast/quick)
+        /// Use a retrieval preset (human/user, agent/ai, fast/quick); does not change the search engine
         #[arg(short = 'P', long, help_heading = "Core")]
         profile: Option<String>,
 
@@ -377,7 +401,7 @@ pub enum Commands {
         #[arg(long, conflicts_with = "ignore_case", help_heading = "Mode")]
         case_sensitive: bool,
 
-        /// Search mode: keyword, semantic, or hybrid (semantic/hybrid are experimental)
+        /// Search engine: keyword, semantic, or hybrid. Use `--profile` for retrieval presets.
         #[arg(short = 'M', long, value_enum, help_heading = "Mode")]
         mode: Option<CliSearchMode>,
 
@@ -466,7 +490,10 @@ pub enum Commands {
     },
 
     /// Read a file with smart full/outline output
-    #[command(visible_aliases = ["rd", "cat", "view"])]
+    #[command(
+        visible_aliases = ["rd", "cat", "view"],
+        after_help = "Examples:\n  cgrep read src/auth.rs\n  cgrep read src/query/search.rs --section 640-720\n  cgrep read README.md --section \"Agent-Friendly Output\"\n\nTypical flow:\n  Search first, then open the best hit with `cgrep read <path>`."
+    )]
     Read {
         /// File path to read
         path: String,
@@ -481,7 +508,10 @@ pub enum Commands {
     },
 
     /// Print a structural codebase map
-    #[command(visible_aliases = ["mp", "tree"])]
+    #[command(
+        visible_aliases = ["mp", "tree"],
+        after_help = "Examples:\n  cgrep map --depth 2\n  cgrep map -p src/ --depth 3\n\nUse map first when you need a quick overview before search/read."
+    )]
     Map {
         /// Root path to map (defaults to current directory)
         #[arg(short, long)]
@@ -493,7 +523,10 @@ pub enum Commands {
     },
 
     /// Agent-optimized workflow: locate/expand/install/uninstall
-    #[command(visible_aliases = ["a"])]
+    #[command(
+        visible_aliases = ["a"],
+        after_help = "Recommended flow:\n  cgrep agent install codex\n  cgrep --format json2 --compact agent plan \"trace auth flow\" -p src/\n  cgrep --format json2 --compact agent locate \"token validation\" -p src/\n\nUse `agent install` when you want cgrep wired into an AI coding agent, and `locate/expand/plan` when you want a low-token retrieval loop."
+    )]
     Agent {
         #[command(subcommand)]
         command: AgentCommands,
@@ -515,6 +548,9 @@ pub enum Commands {
     },
 
     /// MCP server and host config integration
+    #[command(
+        after_help = "Examples:\n  cgrep mcp install cursor\n  cgrep mcp install vscode\n  cgrep mcp serve\n\nTip:\n  If you use Codex, Claude Code, Cursor, Copilot, or OpenCode, `cgrep agent install <provider>` is usually the best starting point."
+    )]
     Mcp {
         #[command(subcommand)]
         command: McpCommands,
@@ -581,7 +617,7 @@ pub enum Commands {
         /// Function name to find callers for
         function: String,
 
-        /// Matching strategy (auto, regex, ast)
+        /// Usage matching strategy (auto, regex, ast); separate from search `--mode`
         #[arg(short = 'M', long, value_enum, default_value = "auto")]
         mode: UsageSearchMode,
     },
@@ -609,7 +645,7 @@ pub enum Commands {
         #[arg(short = 'u', long, num_args = 0..=1, default_missing_value = "HEAD")]
         changed: Option<String>,
 
-        /// Matching strategy (auto, regex, ast)
+        /// Usage matching strategy (auto, regex, ast); separate from search `--mode`
         #[arg(short = 'M', long, value_enum, default_value = "auto")]
         mode: UsageSearchMode,
     },
@@ -724,7 +760,7 @@ pub enum Commands {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use clap::Parser;
+    use clap::{CommandFactory, Parser};
 
     #[test]
     fn search_alias_and_short_flags_parse() {
@@ -954,5 +990,69 @@ mod tests {
     #[test]
     fn watch_command_is_not_available() {
         assert!(Cli::try_parse_from(["cgrep", "watch"]).is_err());
+    }
+
+    #[test]
+    fn root_help_highlights_search_read_and_agent_install_flows() {
+        let help = Cli::command().render_help().to_string();
+        assert!(help.contains("CLI fast path:"));
+        assert!(help.contains("Agent / MCP fast path:"));
+        assert!(help.contains("cgrep read src/auth.rs"));
+        assert!(help.contains("cgrep agent install codex"));
+        assert!(help.contains("cgrep s -- --help"));
+        assert!(help.contains("Mode vs profile:"));
+        assert!(help.contains("mode=auto|default"));
+    }
+
+    #[test]
+    fn read_help_includes_section_examples() {
+        let mut command = Cli::command();
+        let help = command
+            .find_subcommand_mut("read")
+            .expect("read subcommand")
+            .render_help()
+            .to_string();
+        assert!(help.contains("cgrep read src/query/search.rs --section 640-720"));
+        assert!(help.contains("Search first, then open the best hit"));
+    }
+
+    #[test]
+    fn search_help_clarifies_mode_vs_profile_split() {
+        let mut command = Cli::command();
+        let help = command
+            .find_subcommand_mut("search")
+            .expect("search subcommand")
+            .render_help()
+            .to_string();
+        assert!(help.contains("Mode vs profile:"));
+        assert!(help.contains("--mode chooses the search engine"));
+        assert!(help.contains("--profile chooses retrieval defaults"));
+        assert!(help.contains("mode=auto|default"));
+    }
+
+    #[test]
+    fn agent_help_includes_install_and_plan_flow() {
+        let mut command = Cli::command();
+        let help = command
+            .find_subcommand_mut("agent")
+            .expect("agent subcommand")
+            .render_help()
+            .to_string();
+        assert!(help.contains("Recommended flow:"));
+        assert!(help.contains("cgrep agent install codex"));
+        assert!(help.contains("cgrep --format json2 --compact agent plan"));
+    }
+
+    #[test]
+    fn mcp_help_points_users_to_agent_install_when_relevant() {
+        let mut command = Cli::command();
+        let help = command
+            .find_subcommand_mut("mcp")
+            .expect("mcp subcommand")
+            .render_help()
+            .to_string();
+        assert!(help.contains("cgrep mcp install cursor"));
+        assert!(help.contains("cgrep mcp serve"));
+        assert!(help.contains("cgrep agent install <provider>"));
     }
 }
