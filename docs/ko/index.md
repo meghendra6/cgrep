@@ -4,16 +4,49 @@
 
 현재 릴리즈: **v1.5.2**
 
+## Canonical Decision Tree
+
+작업에 맞는 경로를 선택하세요:
+
+### Human CLI fast path
+
+```bash
+cgrep s "token validation" src/
+cgrep read src/auth.rs
+cgrep d handle_auth
+cgrep r handle_auth
+cgrep c handle_auth
+```
+
+### Agent / MCP fast path
+
+```bash
+cgrep map --depth 2
+ID=$(cgrep agent locate "where token validation happens" --compact | jq -r '.results[0].id')
+cgrep agent expand --id "$ID" -C 8 --compact
+cgrep read src/auth.rs
+cgrep d handle_auth
+cgrep r handle_auth
+```
+
+### Optional stage 0
+
+작업이 넓거나 애매하면 다음부터 시작하세요:
+
+```bash
+cgrep --format json2 --compact agent plan "trace authentication middleware flow"
+```
+
 ## 2분 시작
 
 ```bash
 # 설치
 curl -fsSL https://raw.githubusercontent.com/meghendra6/cgrep/main/scripts/install_release.sh | bash
 
-# 검색 + 탐색
+# Human CLI quickstart
 cgrep s "token validation" src/
-cgrep d handle_auth
 cgrep read src/auth.rs
+cgrep d handle_auth
 ```
 
 ## 목적별 문서
@@ -42,6 +75,7 @@ cgrep agent install opencode
 - 일반 사용에서 불필요: 수동 `cgrep index`, 상시 daemon 실행
 - 선택: 장시간/고변경 세션에서 daemon 사용
 - CLI 조회 예시는 [agent.md](./agent.md) 참고
+- canonical workflow 설명은 [usage.md](./usage.md), [agent.md](./agent.md), [mcp.md](./mcp.md)에 반영되어 있습니다.
 
 ## 벤치마크 스냅샷 (PyTorch, Codex, runs=2)
 

@@ -2,6 +2,19 @@
 
 cgrep으로 AI 코딩 에이전트의 탐색 루프를 짧고 일관되게 유지할 수 있습니다.
 
+## Canonical Agent / MCP fast path
+
+```bash
+cgrep map --depth 2
+ID=$(cgrep agent locate "where token validation happens" --compact | jq -r '.results[0].id')
+cgrep agent expand --id "$ID" -C 8 --compact
+cgrep read src/auth.rs
+cgrep d handle_auth
+cgrep r handle_auth
+```
+
+작업이 넓거나 애매하면 `cgrep agent plan "..."`를 optional stage 0로 먼저 사용할 수 있습니다.
+
 ## 1) 사용 중인 호스트에 설치
 
 ```bash
@@ -21,7 +34,8 @@ cgrep agent install opencode
 ## 3) 선택: 저토큰 2단계 조회 (CLI)
 
 ```bash
-# 1단계: 후보 찾기
+# 1단계: map 또는 후보 찾기
+cgrep map --depth 2
 ID=$(cgrep agent locate "where token validation happens" --compact | jq -r '.results[0].id')
 
 # 2단계: 선택 후보 확장

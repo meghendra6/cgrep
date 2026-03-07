@@ -13,7 +13,8 @@ cgrep d handle_auth
 cgrep r handle_auth
 ```
 
-Use `cgrep agent plan "..."` as an optional stage 0 when the task is broad, ambiguous, or multi-step.
+Use `cgrep agent plan "..."` as an optional CLI-only stage 0 when the task is broad, ambiguous, or multi-step.
+If `map -> locate -> expand` is already clear, skip plan.
 
 ## 1) Install for Your Host
 
@@ -42,7 +43,7 @@ ID=$(cgrep agent locate "where token validation happens" --compact | jq -r '.res
 cgrep agent expand --id "$ID" -C 8 --compact
 ```
 
-## 4) Optional Deterministic Retrieval Plan (CLI)
+## 4) Optional Deterministic Retrieval Plan (CLI-only stage 0)
 
 ```bash
 cgrep --format json2 --compact agent plan "trace authentication middleware flow"
@@ -53,6 +54,11 @@ Useful options:
 - `--max-candidates <n>`
 - `--budget tight|balanced|full|off`
 - `--path`, `--changed`
+
+Positioning:
+- `agent plan` is a CLI preflight helper, not an MCP tool.
+- Use it before the normal fast path only when you need deterministic orchestration.
+- Preferred default loop remains: `map -> locate -> expand -> read -> definition/references/callers`.
 
 ## 5) Search `mode` vs retrieval `profile`
 
@@ -81,7 +87,8 @@ For MCP compatibility, `mode=auto` and `mode=default` mean “use the current de
 
 ## Recommended Policy
 
-- Prefer cgrep-first flow: `map -> search -> read -> definition/references/callers`
+- Prefer cgrep-first flow: `map -> locate -> expand -> read -> definition/references/callers`
+- Treat `agent plan` as optional fallback / stage 0, not the default starting point
 - Scope early with `-p`, `--glob`, `--changed`
 - Use `--format json2 --compact` for deterministic parsing
 

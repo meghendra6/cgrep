@@ -780,6 +780,18 @@ fn truncate_text(text: &str, max: usize) -> String {
     out
 }
 
+fn char_boundary_prefix(text: &str, max_chars: usize) -> &str {
+    if text.chars().count() <= max_chars {
+        return text;
+    }
+    let end = text
+        .char_indices()
+        .map(|(idx, _)| idx)
+        .nth(max_chars)
+        .unwrap_or(text.len());
+    &text[..end]
+}
+
 fn is_binary(bytes: &[u8]) -> bool {
     bytes.iter().take(512).any(|b| *b == 0)
 }
@@ -800,11 +812,7 @@ fn is_generated_file(name: &str, content: &str) -> bool {
         return true;
     }
 
-    let preview = if content.len() > 512 {
-        &content[..512]
-    } else {
-        content
-    };
+    let preview = char_boundary_prefix(content, 512);
     let preview_lower = preview.to_lowercase();
     [
         "@generated",

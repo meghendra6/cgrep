@@ -17,7 +17,7 @@ use clap_complete::Shell;
     about,
     long_about = None,
     override_usage = "cgrep [OPTIONS] <COMMAND>",
-    after_help = "CLI fast path:\n  cgrep s \"token refresh\" -p src/ --glob \"*.rs\"\n  cgrep read src/auth.rs\n  cgrep d handle_auth\n  cgrep r AuthService -M auto\n\nAgent / MCP fast path:\n  cgrep map -p src/ --depth 2\n  cgrep --format json2 --compact agent locate \"token validation\" -p src/ -u\n  cgrep --format json2 --compact agent expand --id <ID> -C 8\n  cgrep read src/auth.rs\n\nAgent / MCP setup:\n  cgrep agent install codex\n  cgrep mcp install cursor\n  cgrep --format json2 --compact agent plan \"trace auth flow\" -p src/\n\nLiteral query tips:\n  cgrep search -- --literal\n  cgrep s -- --help\n  cgrep s read\n\nScope narrowing / rescope:\n  -p src/              narrow to a subtree first\n  --glob \"*.rs\"       keep one file family\n  -u HEAD              changed files only\n  -t rust              file-type filter\n\nMode vs profile:\n  cgrep s \"auth flow\" -M keyword    # search engine\n  cgrep s \"auth flow\" -P agent      # retrieval preset\n  cgrep r UserService -M auto        # usage lookup mode\n  MCP cgrep_search accepts mode=auto|default to keep the default search behavior"
+    after_help = "CLI fast path:\n  cgrep s \"token refresh\" -p src/ --glob \"*.rs\"\n  cgrep read src/auth.rs\n  cgrep d handle_auth\n  cgrep r AuthService -M auto\n\nAgent / MCP fast path:\n  cgrep map -p src/ --depth 2\n  cgrep --format json2 --compact agent locate \"token validation\" -p src/ -u\n  cgrep --format json2 --compact agent expand --id <ID> -C 8\n  cgrep read src/auth.rs\n\nAgent / MCP setup:\n  cgrep agent install codex\n  cgrep mcp install cursor\n\nOptional preflight for broad tasks:\n  cgrep --format json2 --compact agent plan \"trace auth flow\" -p src/\n  # CLI-only stage 0 before the fast path when locate/expand is still ambiguous\n\nLiteral query tips:\n  cgrep search -- --literal\n  cgrep s -- --help\n  cgrep s read\n\nScope narrowing / rescope:\n  -p src/              narrow to a subtree first\n  --glob \"*.rs\"       keep one file family\n  -u HEAD              changed files only\n  -t rust              file-type filter\n\nMode vs profile:\n  cgrep s \"auth flow\" -M keyword    # search engine\n  cgrep s \"auth flow\" -P agent      # retrieval preset\n  cgrep r UserService -M auto        # usage lookup mode\n  MCP cgrep_search accepts mode=auto|default to keep the default search behavior"
 )]
 pub struct Cli {
     /// Output format (text or json)
@@ -137,7 +137,7 @@ pub enum AgentCommands {
     /// Stage 0: deterministic orchestration plan across map/locate/expand
     #[command(
         visible_aliases = ["p", "pl"],
-        after_help = "Examples:\n  cgrep --format json2 --compact agent plan \"trace authentication middleware flow\"\n  cgrep agent plan \"review retry handling\" -p src/ -u\n\nUse plan when you want a deterministic map -> locate -> expand workflow."
+        after_help = "Examples:\n  cgrep --format json2 --compact agent plan \"trace authentication middleware flow\"\n  cgrep agent plan \"review retry handling\" -p src/ -u\n\nUse plan as an optional CLI-only stage 0 before map -> locate -> expand when the task is broad, ambiguous, or multi-step.\nIf locate/expand is already clear, skip plan."
     )]
     Plan {
         /// Task or question to plan for
@@ -525,7 +525,7 @@ pub enum Commands {
     /// Agent-optimized workflow: locate/expand/install/uninstall
     #[command(
         visible_aliases = ["a"],
-        after_help = "Recommended flow:\n  cgrep agent install codex\n  cgrep --format json2 --compact agent plan \"trace auth flow\" -p src/\n  cgrep --format json2 --compact agent locate \"token validation\" -p src/\n\nUse `agent install` when you want cgrep wired into an AI coding agent, and `locate/expand/plan` when you want a low-token retrieval loop."
+        after_help = "Recommended flow:\n  cgrep agent install codex\n  cgrep --format json2 --compact agent locate \"token validation\" -p src/\n  cgrep --format json2 --compact agent expand --id <ID> -C 8\n\nOptional fallback / stage 0:\n  cgrep --format json2 --compact agent plan \"trace auth flow\" -p src/\n\nUse `agent install` when you want cgrep wired into an AI coding agent.\nUse `locate`/`expand` as the default low-token loop.\nUse `agent plan` only as a CLI-only preflight when the task is broad, ambiguous, or locate/expand still needs orchestration."
     )]
     Agent {
         #[command(subcommand)]
@@ -997,6 +997,7 @@ mod tests {
         let help = Cli::command().render_help().to_string();
         assert!(help.contains("CLI fast path:"));
         assert!(help.contains("Agent / MCP fast path:"));
+        assert!(help.contains("Optional preflight for broad tasks:"));
         assert!(help.contains("cgrep read src/auth.rs"));
         assert!(help.contains("cgrep agent install codex"));
         assert!(help.contains("cgrep s -- --help"));
@@ -1040,6 +1041,8 @@ mod tests {
             .to_string();
         assert!(help.contains("Recommended flow:"));
         assert!(help.contains("cgrep agent install codex"));
+        assert!(help.contains("Optional fallback / stage 0:"));
+        assert!(help.contains("CLI-only preflight"));
         assert!(help.contains("cgrep --format json2 --compact agent plan"));
     }
 

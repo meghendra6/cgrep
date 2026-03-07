@@ -20,7 +20,7 @@ cgrep mcp install vscode
 4. `cgrep read` for full-file or section reads
 5. `definition` / `references` / `callers` for impact follow-up
 
-Use `cgrep agent plan "..."` as an optional stage 0 before this flow when the task is broad or ambiguous.
+Use `cgrep agent plan "..."` as an optional CLI-only stage 0 before this flow when the task is broad or ambiguous. It is a preflight helper, not an MCP tool call.
 
 Supported `mcp install` hosts:
 - `claude-code`
@@ -60,7 +60,8 @@ cgrep mcp serve
   3. `agent expand`
   4. `read`
   5. `definition` / `references` / `callers`
-- `agent plan` is optional stage 0 when the task is broad or ambiguous.
+- `agent plan` is optional CLI-only stage 0 when the task is broad or ambiguous.
+- If `locate`/`expand` is already clear, skip `agent plan`.
 
 ## Search Requests: `mode` vs `profile`
 

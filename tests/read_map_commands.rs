@@ -62,6 +62,30 @@ fn read_large_file_returns_outline_mode() {
 }
 
 #[test]
+fn read_multibyte_file_over_preview_window_does_not_panic() {
+    let dir = TempDir::new().expect("tempdir");
+    let mut content = String::new();
+    for _ in 0..220 {
+        content.push_str("한국어 中文 mixed preview line for utf8 safety\n");
+    }
+    write_file(&dir.path().join("README.ko.md"), &content);
+
+    let mut cmd = Command::new(assert_cmd::cargo::cargo_bin!("cgrep"));
+    let assert = cmd
+        .current_dir(dir.path())
+        .args(["--format", "json", "read", "README.ko.md"])
+        .assert()
+        .success();
+
+    let stdout = String::from_utf8(assert.get_output().stdout.clone()).expect("utf8");
+    let json: Value = serde_json::from_str(&stdout).expect("json");
+    assert!(matches!(
+        json["mode"].as_str(),
+        Some("full" | "outline" | "generated")
+    ));
+}
+
+#[test]
 fn read_section_line_range_returns_subset() {
     let dir = TempDir::new().expect("tempdir");
     write_file(&dir.path().join("notes.md"), "alpha\nbeta\ngamma\ndelta\n");

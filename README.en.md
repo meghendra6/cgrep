@@ -20,18 +20,46 @@ curl -fsSL https://raw.githubusercontent.com/meghendra6/cgrep/main/scripts/insta
 cgrep --help
 ```
 
+## Canonical workflow
+
+Pick one fast path:
+
+### Human CLI fast path
+
+```bash
+cgrep s "token validation" src/
+cgrep read src/auth.rs
+cgrep d handle_auth
+cgrep r handle_auth
+cgrep c handle_auth
+```
+
+### Agent / MCP fast path
+
+```bash
+cgrep map --depth 2
+ID=$(cgrep agent locate "where token validation happens" --compact | jq -r '.results[0].id')
+cgrep agent expand --id "$ID" -C 8 --compact
+cgrep read src/auth.rs
+cgrep d handle_auth
+cgrep r handle_auth
+```
+
+### Optional stage 0 for broad tasks
+
+Use `cgrep agent plan "trace authentication middleware flow"` first when the task is ambiguous, broad, or multi-step.
+
 ## Start in 2 minutes
 
 ```bash
 # Optional warm-up
 cgrep index
 
-# Daily workflow
+# Human CLI
 cgrep s "token validation" src/
+cgrep read src/auth.rs
 cgrep d handle_auth
 cgrep r UserService
-cgrep read src/auth.rs
-cgrep map --depth 2
 ```
 
 ## For AI Coding Agents
@@ -55,6 +83,7 @@ cgrep agent install opencode
 ### Optional CLI retrieval examples
 
 ```bash
+cgrep map --depth 2
 ID=$(cgrep agent locate "where token validation happens" --compact | jq -r '.results[0].id')
 cgrep agent expand --id "$ID" -C 8 --compact
 cgrep --format json2 --compact agent plan "trace authentication middleware flow"

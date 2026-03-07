@@ -25,6 +25,16 @@ cgrep mcp install vscode
 cgrep mcp serve
 ```
 
+## Canonical MCP fast path
+
+1. `cgrep map`으로 저장소 개요를 먼저 본다
+2. `agent locate` / `cgrep_agent_locate`로 후보 영역을 찾는다
+3. `agent expand` / `cgrep_agent_expand`로 필요한 결과만 확장한다
+4. `cgrep read`로 파일 전체나 섹션을 읽는다
+5. `definition` / `references` / `callers`로 영향 범위를 확인한다
+
+작업이 넓거나 애매하면 이 흐름 전에 `cgrep agent plan "..."`를 optional stage 0로 사용하세요.
+
 ## 자주 쓰는 MCP 도구
 
 - `cgrep_search`
