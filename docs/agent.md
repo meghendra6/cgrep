@@ -24,6 +24,15 @@ If `map -> locate -> expand` is already clear, skip plan.
 - Treat `agent plan` as optional orchestration, not the default starting point.
 - If a request is noisy, slow, empty, or capped, rescope first instead of retrying the same broad request.
 
+If `locate` is noisy, empty, slow, or the MCP client reports an output cap, rescope first:
+
+1. `path`
+2. `glob`
+3. `changed`
+4. `file_type`
+
+Then lower `limit` / `context`, and prefer `profile=agent` (or CLI `--budget tight`) before widening again.
+
 ## 1) Install for Your Host
 
 ```bash

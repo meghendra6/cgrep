@@ -601,7 +601,13 @@ fn root_help_mentions_search_first_usage() {
         .stdout(predicate::str::contains(
             "cgrep s \"token refresh\" -p src/ --glob \"*.rs\"",
         ))
+        .stdout(predicate::str::contains(
+            "cgrep --format json2 --compact agent locate \"token validation\" -p src/",
+        ))
         .stdout(predicate::str::contains("cgrep search -- --literal"))
+        .stdout(predicate::str::contains(
+            "If results are noisy, empty, slow, or capped",
+        ))
         .stdout(predicate::str::contains("Mode vs profile:"))
         .stdout(predicate::str::contains("mode=auto|default"));
 }
@@ -629,6 +635,10 @@ fn agent_help_positions_plan_as_optional_cli_only_stage_zero() {
         .stdout(predicate::str::contains("Recommended flow:"))
         .stdout(predicate::str::contains("Optional fallback / stage 0:"))
         .stdout(predicate::str::contains("CLI-only preflight"))
+        .stdout(predicate::str::contains(
+            "Fast recovery if locate/expand gets noisy or expensive:",
+        ))
+        .stdout(predicate::str::contains("rescope with -p -> --glob -> -u"))
         .stdout(predicate::str::contains("agent locate"))
         .stdout(predicate::str::contains("agent expand"));
 }
