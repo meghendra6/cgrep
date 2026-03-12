@@ -83,6 +83,10 @@ fn read_multibyte_file_over_preview_window_does_not_panic() {
         json["mode"].as_str(),
         Some("full" | "outline" | "generated")
     ));
+    let rendered = json["content"].as_str().unwrap_or("");
+    assert!(!rendered.is_empty());
+    assert!(!rendered.contains('�'));
+    assert!(rendered.contains("utf8 safety"));
 }
 
 #[test]

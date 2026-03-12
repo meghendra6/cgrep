@@ -14,6 +14,17 @@ fn write_file(path: &Path, content: &str) {
     fs::write(path, content).expect("write file");
 }
 
+fn write_json(path: &Path, value: &Value) {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).expect("create parent");
+    }
+    fs::write(
+        path,
+        serde_json::to_string_pretty(value).expect("serialize json"),
+    )
+    .expect("write json");
+}
+
 fn run_success(root: &Path, args: &[String]) -> String {
     let mut cmd = Command::new(assert_cmd::cargo::cargo_bin!("cgrep"));
     let assert = cmd.current_dir(root).args(args).assert().success();
@@ -283,4 +294,101 @@ fn legacy_mode_aliases_remain_compatible_with_keyword_default() {
     );
 
     assert_eq!(default_payload["results"], legacy_payload["results"]);
+}
+
+#[test]
+fn status_state_matrix_covers_idle_ready_and_stale_recovery_paths() {
+    let idle_dir = TempDir::new().expect("tempdir");
+    write_fixture(idle_dir.path());
+    let idle = run_json2(idle_dir.path(), &["status"]);
+    assert_eq!(idle["result"]["phase"], "idle");
+    assert_eq!(idle["result"]["basic_ready"], true);
+    assert_eq!(idle["result"]["full_ready"], false);
+    assert!(idle["result"].get("reuse").is_none());
+
+    let ready_dir = TempDir::new().expect("tempdir");
+    write_fixture(ready_dir.path());
+    fs::create_dir_all(ready_dir.path().join(".cgrep")).expect("mkdir .cgrep");
+    write_json(
+        &ready_dir.path().join(".cgrep/meta.json"),
+        &serde_json::json!({}),
+    );
+    let ready = run_json2(ready_dir.path(), &["status"]);
+    assert_eq!(ready["result"]["phase"], "idle");
+    assert_eq!(ready["result"]["full_ready"], true);
+
+    let interrupted_dir = TempDir::new().expect("tempdir");
+    write_fixture(interrupted_dir.path());
+    write_json(
+        &interrupted_dir.path().join(".cgrep/status.json"),
+        &serde_json::json!({
+            "schema_version": "1",
+            "phase": "indexing",
+            "started_at": 1,
+            "updated_at": 1,
+            "basic_ready": true,
+            "full_ready": false,
+            "progress": { "total": 9, "processed": 4, "failed": 0 },
+            "pid": 999999,
+            "message": "simulated stale worker"
+        }),
+    );
+    let interrupted = run_json2(interrupted_dir.path(), &["status"]);
+    assert_eq!(interrupted["result"]["phase"], "interrupted");
+    assert!(interrupted["result"]["pid"].is_null());
+    assert_eq!(interrupted["result"]["full_ready"], false);
+
+    let complete_dir = TempDir::new().expect("tempdir");
+    write_fixture(complete_dir.path());
+    fs::create_dir_all(complete_dir.path().join(".cgrep")).expect("mkdir .cgrep");
+    write_json(
+        &complete_dir.path().join(".cgrep/meta.json"),
+        &serde_json::json!({}),
+    );
+    write_json(
+        &complete_dir.path().join(".cgrep/status.json"),
+        &serde_json::json!({
+            "schema_version": "1",
+            "phase": "indexing",
+            "started_at": 1,
+            "updated_at": 1,
+            "basic_ready": true,
+            "full_ready": false,
+            "progress": { "total": 12, "processed": 8, "failed": 0 },
+            "pid": 999999,
+            "message": "simulated stale worker"
+        }),
+    );
+    let complete = run_json2(complete_dir.path(), &["status"]);
+    assert_eq!(complete["result"]["phase"], "complete");
+    assert!(complete["result"]["pid"].is_null());
+    assert_eq!(complete["result"]["full_ready"], true);
+}
+
+#[test]
+fn status_surfaces_daemon_and_reuse_runtime_details_when_present() {
+    let dir = TempDir::new().expect("tempdir");
+    write_fixture(dir.path());
+    fs::create_dir_all(dir.path().join(".cgrep")).expect("mkdir .cgrep");
+    write_json(
+        &dir.path().join(".cgrep/reuse-state.json"),
+        &serde_json::json!({
+            "schema_version": "1",
+            "mode": "auto",
+            "decision": "hit",
+            "active": true,
+            "updated_at": 123,
+            "source": "auto",
+            "snapshot_key": "snap-1",
+            "repo_key": "repo-1"
+        }),
+    );
+    fs::write(dir.path().join(".cgrep/watch.pid"), "999999\n").expect("write watch pid");
+
+    let status = run_json2(dir.path(), &["status"]);
+    assert_eq!(status["result"]["daemon"]["running"], false);
+    assert_eq!(status["result"]["daemon"]["stale"], true);
+    assert_eq!(status["result"]["reuse"]["decision"], "hit");
+    assert_eq!(status["result"]["reuse"]["active"], true);
+    assert_eq!(status["result"]["reuse"]["snapshot_key"], "snap-1");
 }

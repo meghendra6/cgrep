@@ -1,12 +1,10 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 use anyhow::Result;
-use ignore::WalkBuilder;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::SystemTime;
 
-use crate::indexer;
+use crate::indexer::readiness;
 
 const CLI_AUTO_INDEX_CHECK_COOLDOWN_MS: u64 = 2_000;
 
@@ -19,25 +17,22 @@ pub fn maybe_prepare_cli_auto_index(path: Option<&str>) {
         return;
     }
 
-    let Ok(search_scope) = resolve_cli_scope(path) else {
+    let Ok(scope) = readiness::resolve_auto_index_scope(None, path, true) else {
         return;
     };
-    let existing_index_root = cgrep::utils::find_index_root(&search_scope);
-    let index_scope = existing_index_root
-        .as_ref()
-        .map(|root| root.root.clone())
-        .unwrap_or_else(|| search_scope.clone());
+    let search_scope = scope.search_root;
+    let index_scope = scope.index_scope;
 
-    if existing_index_root.is_some() && cli_auto_index_check_is_fresh(&index_scope) {
+    if scope.has_existing_index && cli_auto_index_check_is_fresh(&index_scope) {
         return;
     }
 
-    let should_index = if existing_index_root.is_some() {
-        cli_scope_has_indexable_changes_since(&search_scope, &index_scope).unwrap_or(true)
+    let should_index = if scope.has_existing_index {
+        readiness::scope_has_indexable_changes_since(&search_scope, &index_scope).unwrap_or(true)
     } else {
         true
     };
-    if existing_index_root.is_some() {
+    if scope.has_existing_index {
         let _ = touch_cli_auto_index_check(&index_scope);
     }
     if !should_index {
@@ -50,133 +45,19 @@ pub fn maybe_prepare_cli_auto_index(path: Option<&str>) {
 }
 
 pub fn background_index_active_for_scope(path: Option<&str>) -> bool {
-    let Ok(scope) = resolve_cli_scope(path) else {
+    let Ok(scope) = readiness::resolve_auto_index_scope(None, path, true) else {
         return false;
     };
-    nearest_background_build_phase(&scope)
+    readiness::nearest_background_build_phase(&scope.search_root)
         .map(|phase| matches!(phase.as_str(), "starting" | "indexing" | "embedding"))
         .unwrap_or(false)
 }
 
 pub fn touch_cli_auto_index_check_for_scope(path: Option<&str>) {
-    let Ok(scope) = resolve_cli_scope(path) else {
+    let Ok(scope) = readiness::resolve_auto_index_scope(None, path, true) else {
         return;
     };
-    let index_scope = cgrep::utils::find_index_root(&scope)
-        .map(|root| root.root)
-        .unwrap_or(scope);
-    let _ = touch_cli_auto_index_check(&index_scope);
-}
-
-fn nearest_background_build_phase(scope: &Path) -> Option<String> {
-    let mut current = Some(scope);
-    while let Some(dir) = current {
-        let status_path = dir.join(cgrep::utils::INDEX_DIR).join("status.json");
-        if status_path.is_file() {
-            let raw = std::fs::read_to_string(status_path).ok()?;
-            let status = serde_json::from_str::<indexer::status::BuildStatus>(&raw).ok()?;
-            return Some(status.phase);
-        }
-        current = dir.parent();
-    }
-    None
-}
-
-fn resolve_cli_scope(path: Option<&str>) -> Result<PathBuf> {
-    let cwd = std::env::current_dir()?;
-    let requested = path.map(PathBuf::from).unwrap_or_else(|| cwd.clone());
-    let raw_scope = if requested.is_absolute() {
-        requested
-    } else {
-        cwd.join(requested)
-    };
-
-    let mut scope = raw_scope.canonicalize().unwrap_or(raw_scope);
-    if scope.is_file() {
-        if let Some(parent) = scope.parent() {
-            scope = parent.to_path_buf();
-        }
-    }
-    Ok(scope)
-}
-
-fn cli_scope_has_indexable_changes_since(search_scope: &Path, index_scope: &Path) -> Result<bool> {
-    let metadata_path = index_scope
-        .join(cgrep::utils::INDEX_DIR)
-        .join("metadata.json");
-    let index_modified = std::fs::metadata(&metadata_path)
-        .and_then(|metadata| metadata.modified())
-        .unwrap_or(SystemTime::UNIX_EPOCH);
-
-    let mut builder = WalkBuilder::new(search_scope);
-    builder
-        .hidden(false)
-        .ignore(true)
-        .git_ignore(true)
-        .git_exclude(true)
-        .git_global(true);
-    let walker = builder
-        .filter_entry(|entry| {
-            entry
-                .file_name()
-                .to_str()
-                .map(|name| !matches!(name, ".cgrep" | ".git" | ".hg" | ".svn"))
-                .unwrap_or(true)
-        })
-        .build();
-
-    for entry in walker {
-        let Ok(entry) = entry else { continue };
-        let path = entry.path();
-        if !path.is_file() || !should_track_cli_auto_index_path(search_scope, path) {
-            continue;
-        }
-
-        let modified = match entry.metadata() {
-            Ok(metadata) => match metadata.modified() {
-                Ok(modified) => modified,
-                Err(_) => return Ok(true),
-            },
-            Err(_) => return Ok(true),
-        };
-        if modified > index_modified {
-            return Ok(true);
-        }
-    }
-
-    Ok(false)
-}
-
-fn should_track_cli_auto_index_path(scope_root: &Path, path: &Path) -> bool {
-    let relative = path.strip_prefix(scope_root).unwrap_or(path);
-    if relative.as_os_str().is_empty() {
-        return false;
-    }
-
-    for component in relative.components() {
-        if let Component::Normal(name) = component {
-            let Some(name) = name.to_str() else { continue };
-            if matches!(name, ".cgrep" | ".git" | ".hg" | ".svn") {
-                return false;
-            }
-        }
-    }
-
-    let file_name = relative.file_name().and_then(|f| f.to_str()).unwrap_or("");
-    if file_name.starts_with('.')
-        || file_name.starts_with(".#")
-        || file_name.ends_with('~')
-        || file_name.ends_with(".tmp")
-        || file_name.ends_with(".swp")
-        || file_name.ends_with(".swo")
-    {
-        return false;
-    }
-
-    let Some(ext) = relative.extension().and_then(|e| e.to_str()) else {
-        return false;
-    };
-    indexer::scanner::is_indexable_extension(ext)
+    let _ = touch_cli_auto_index_check(&scope.index_scope);
 }
 
 fn run_cli_index_for_scope(scope: &Path) -> Result<()> {
@@ -233,19 +114,19 @@ mod tests {
     fn track_path_rejects_hidden_and_temp_files() {
         let root = Path::new("/workspace");
 
-        assert!(!should_track_cli_auto_index_path(
+        assert!(!readiness::should_track_indexable_path(
             root,
             Path::new("/workspace/.git/config")
         ));
-        assert!(!should_track_cli_auto_index_path(
+        assert!(!readiness::should_track_indexable_path(
             root,
             Path::new("/workspace/src/.hidden.rs")
         ));
-        assert!(!should_track_cli_auto_index_path(
+        assert!(!readiness::should_track_indexable_path(
             root,
             Path::new("/workspace/src/file.tmp")
         ));
-        assert!(!should_track_cli_auto_index_path(
+        assert!(!readiness::should_track_indexable_path(
             root,
             Path::new("/workspace/src/file")
         ));
@@ -254,7 +135,7 @@ mod tests {
     #[test]
     fn track_path_accepts_indexable_extension() {
         let root = Path::new("/workspace");
-        assert!(should_track_cli_auto_index_path(
+        assert!(readiness::should_track_indexable_path(
             root,
             Path::new("/workspace/src/lib.rs")
         ));
@@ -268,9 +149,10 @@ mod tests {
         let file = dir.join("lib.rs");
         std::fs::write(&file, "fn main() {}\n").expect("write");
 
-        let scope = resolve_cli_scope(file.to_str()).expect("resolve");
+        let scope = readiness::resolve_auto_index_scope(Some(tmp.path()), Some("src/lib.rs"), true)
+            .expect("resolve");
         assert_eq!(
-            scope.canonicalize().expect("scope canonical"),
+            scope.search_root,
             dir.canonicalize().expect("dir canonical")
         );
     }

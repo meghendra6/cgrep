@@ -12,7 +12,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::cli::OutputFormat;
 use crate::indexer::manifest;
-use crate::indexer::reuse;
+use crate::indexer::{readiness, reuse};
 use cgrep::output::print_json;
 
 const STATUS_FILE_NAME: &str = "status.json";
@@ -80,6 +80,7 @@ struct StatusResult {
     daemon: DaemonStatus,
     #[serde(skip_serializing_if = "Option::is_none")]
     reuse: Option<reuse::ReuseRuntimeState>,
+    health: readiness::RetrievalHealth,
 }
 
 #[derive(Debug, Serialize)]
@@ -93,12 +94,28 @@ struct StatusJson2Payload {
     result: StatusResult,
 }
 
+#[derive(Debug, Clone, Copy)]
+struct StatusSnapshot {
+    state_dir_exists: bool,
+    status_file_exists: bool,
+    full_index_exists: bool,
+}
+
 fn state_dir(root: &Path) -> PathBuf {
     root.join(".cgrep")
 }
 
 pub fn status_file_path(root: &Path) -> PathBuf {
     state_dir(root).join(STATUS_FILE_NAME)
+}
+
+fn status_snapshot(root: &Path) -> StatusSnapshot {
+    let state_dir = state_dir(root);
+    StatusSnapshot {
+        state_dir_exists: state_dir.is_dir(),
+        status_file_exists: state_dir.join(STATUS_FILE_NAME).is_file(),
+        full_index_exists: state_dir.join("meta.json").is_file(),
+    }
 }
 
 pub fn background_log_path(root: &Path) -> PathBuf {
@@ -296,6 +313,235 @@ fn daemon_status(root: &Path) -> DaemonStatus {
     }
 }
 
+fn is_active_build_phase(phase: &str) -> bool {
+    matches!(phase, "starting" | "indexing" | "embedding")
+}
+
+fn health_state_label(state: &readiness::RetrievalHealthState) -> &'static str {
+    match state {
+        readiness::RetrievalHealthState::Healthy => "healthy",
+        readiness::RetrievalHealthState::BootstrapRequired => "bootstrap_required",
+        readiness::RetrievalHealthState::PartialIndex => "partial_index",
+        readiness::RetrievalHealthState::Interrupted => "interrupted",
+        readiness::RetrievalHealthState::StaleDaemon => "stale_daemon",
+        readiness::RetrievalHealthState::ReuseFallback => "reuse_fallback",
+    }
+}
+fn push_action(actions: &mut Vec<String>, action: impl Into<String>) {
+    let action = action.into();
+    if !actions.iter().any(|existing| existing == &action) && actions.len() < 3 {
+        actions.push(action);
+    }
+}
+
+fn derive_retrieval_health(
+    root: &Path,
+    status: &BuildStatus,
+    daemon: &DaemonStatus,
+    reuse_state: Option<&reuse::ReuseRuntimeState>,
+    snapshot: StatusSnapshot,
+) -> readiness::RetrievalHealth {
+    let base_health = readiness::compute_retrieval_health(
+        status.full_ready,
+        status.phase.as_str(),
+        readiness::RuntimeDaemonHealth {
+            running: daemon.running,
+            stale: daemon.stale,
+        },
+        reuse_state,
+    );
+    let mut health_flags = Vec::new();
+    let mut next_actions = Vec::new();
+    let (health_state, impact_summary) = if daemon.stale {
+        health_flags.push("daemon_stale_pid".to_string());
+        push_action(&mut next_actions, format!("Inspect {}", daemon.log_file));
+        push_action(
+            &mut next_actions,
+            "Run `cgrep daemon stop` to clear the stale pid file.",
+        );
+        push_action(
+            &mut next_actions,
+            "Restart indexing with `cgrep daemon start` or `cgrep index --background`.",
+        );
+        (
+            readiness::RetrievalHealthState::StaleDaemon,
+            "The background watcher pid file is stale, so freshness is not advancing until the daemon is restarted."
+                .to_string(),
+        )
+    } else if matches!(status.phase.as_str(), "interrupted" | "failed") {
+        health_flags.push("interrupted_build".to_string());
+        if !status.full_ready {
+            health_flags.push("scan_fallback_risk".to_string());
+        }
+        push_action(
+            &mut next_actions,
+            format!("Inspect {}", background_log_path(root).display()),
+        );
+        push_action(
+            &mut next_actions,
+            "Re-run `cgrep index --embeddings off` to restore a complete local index.",
+        );
+        push_action(
+            &mut next_actions,
+            "Run `cgrep status` again after the rebuild completes.",
+        );
+        (
+            readiness::RetrievalHealthState::Interrupted,
+            if status.full_ready {
+                "The last background build stopped unexpectedly, but an older full index is still available."
+                    .to_string()
+            } else {
+                "The last background build stopped unexpectedly, so indexed retrieval may fall back to slower scan mode."
+                    .to_string()
+            },
+        )
+    } else if daemon.running && is_active_build_phase(status.phase.as_str()) {
+        health_flags.push("daemon_running".to_string());
+        if !status.full_ready {
+            health_flags.push("scan_fallback_risk".to_string());
+        }
+        push_action(
+            &mut next_actions,
+            "Run `cgrep status` again in a moment to confirm the build reaches `complete`.",
+        );
+        push_action(&mut next_actions, format!("Tail {}", daemon.log_file));
+        if !status.full_ready {
+            push_action(
+                &mut next_actions,
+                "Use targeted queries while the index is warming; broad retrieval may still scan.",
+            );
+        }
+        (
+            readiness::RetrievalHealthState::PartialIndex,
+            if status.full_ready {
+                "Background indexing is running and the current index remains usable while freshness improves."
+                    .to_string()
+            } else {
+                "Background indexing is running, but full indexed retrieval is not ready yet and some queries may scan."
+                    .to_string()
+            },
+        )
+    } else if reuse_state.is_some_and(|reuse| reuse.decision == "hit" && reuse.active) {
+        health_flags.push("reuse_hit".to_string());
+        push_action(
+            &mut next_actions,
+            "No immediate action required; rerun `cgrep status` after repository changes if freshness looks off.",
+        );
+        if !status.full_ready {
+            push_action(
+                &mut next_actions,
+                "Run `cgrep index --reuse auto --embeddings off` if you want to promote the reused snapshot into a fresh local index.",
+            );
+        }
+        (
+            readiness::RetrievalHealthState::Healthy,
+            "A reusable snapshot is active, so retrieval can stay warm without a full local rebuild."
+                .to_string(),
+        )
+    } else if reuse_state.is_some_and(|reuse| reuse.decision == "fallback") {
+        health_flags.push("reuse_fallback".to_string());
+        if !status.full_ready {
+            health_flags.push("scan_fallback_risk".to_string());
+        }
+        push_action(
+            &mut next_actions,
+            "Run `cgrep index --reuse auto --embeddings off` to try a warmer snapshot or rebuild locally.",
+        );
+        push_action(
+            &mut next_actions,
+            "Run `cgrep status` after indexing to confirm `full_ready=true`.",
+        );
+        (
+            readiness::RetrievalHealthState::ReuseFallback,
+            "A reusable snapshot candidate was found but not activated, so retrieval falls back to existing local readiness."
+                .to_string(),
+        )
+    } else if !snapshot.state_dir_exists
+        && !snapshot.status_file_exists
+        && !snapshot.full_index_exists
+    {
+        health_flags.push("bootstrap_required".to_string());
+        health_flags.push("scan_fallback_risk".to_string());
+        push_action(
+            &mut next_actions,
+            "Run `cgrep index --embeddings off` to create the first local index.",
+        );
+        push_action(
+            &mut next_actions,
+            "Use narrower queries until the first index build completes; broad requests may scan the filesystem.",
+        );
+        (
+            readiness::RetrievalHealthState::BootstrapRequired,
+            "No local cgrep index exists yet, so retrieval will rely on scan-based fallback until bootstrap finishes."
+                .to_string(),
+        )
+    } else if !status.full_ready && status.phase == "idle" && status.progress.total == 0 {
+        health_flags.push("bootstrap_required".to_string());
+        health_flags.push("scan_fallback_risk".to_string());
+        push_action(
+            &mut next_actions,
+            "Run `cgrep index --embeddings off` to finish bootstrapping the local index.",
+        );
+        push_action(
+            &mut next_actions,
+            "Run `cgrep status` again after the bootstrap build completes.",
+        );
+        (
+            readiness::RetrievalHealthState::BootstrapRequired,
+            "Local cgrep state exists, but full index metadata is still missing, so indexed retrieval is not ready."
+                .to_string(),
+        )
+    } else if !status.full_ready {
+        health_flags.push("scan_fallback_risk".to_string());
+        push_action(
+            &mut next_actions,
+            "Rebuild with `cgrep index --embeddings off` to restore `full_ready=true`.",
+        );
+        push_action(
+            &mut next_actions,
+            "Keep queries scoped while the index is incomplete to reduce fallback scans.",
+        );
+        (
+            readiness::RetrievalHealthState::PartialIndex,
+            "A partial local index is available, but some retrieval paths may fall back to scanning because full readiness is false."
+                .to_string(),
+        )
+    } else {
+        next_actions = base_health.next_actions.clone();
+        health_flags = base_health.health_flags.clone();
+        (
+            readiness::RetrievalHealthState::Healthy,
+            base_health.impact_summary.clone(),
+        )
+    };
+
+    let freshness_source = if let Some(reuse) = reuse_state {
+        if reuse.decision == "hit" && reuse.active {
+            format!("reuse:{}", reuse.source.as_deref().unwrap_or("snapshot"))
+        } else if daemon.running && is_active_build_phase(status.phase.as_str()) {
+            "background-build".to_string()
+        } else if status.full_ready {
+            "local-index".to_string()
+        } else {
+            "scan-fallback".to_string()
+        }
+    } else if daemon.running && is_active_build_phase(status.phase.as_str()) {
+        "background-build".to_string()
+    } else if status.full_ready {
+        "local-index".to_string()
+    } else {
+        "scan-fallback".to_string()
+    };
+
+    readiness::RetrievalHealth {
+        state: health_state,
+        impact_summary,
+        health_flags,
+        next_actions,
+        freshness_source,
+    }
+}
+
 fn resolve_root(path: Option<&str>) -> Result<PathBuf> {
     let root = path
         .map(PathBuf::from)
@@ -306,9 +552,11 @@ fn resolve_root(path: Option<&str>) -> Result<PathBuf> {
 
 pub fn run(path: Option<&str>, format: OutputFormat, compact: bool) -> Result<()> {
     let root = resolve_root(path)?;
+    let snapshot = status_snapshot(&root);
     let status = read_status_with_recovery(&root)?;
     let daemon = daemon_status(&root);
     let reuse_state = reuse::load_runtime_state(&root);
+    let health = derive_retrieval_health(&root, &status, &daemon, reuse_state.as_ref(), snapshot);
     let result = StatusResult {
         root: root.display().to_string(),
         phase: status.phase.clone(),
@@ -321,6 +569,7 @@ pub fn run(path: Option<&str>, format: OutputFormat, compact: bool) -> Result<()
         message: status.message.clone(),
         daemon,
         reuse: reuse_state,
+        health,
     };
 
     match format {
@@ -352,6 +601,18 @@ pub fn run(path: Option<&str>, format: OutputFormat, compact: bool) -> Result<()
             }
             if !result.message.is_empty() {
                 println!("Message: {}", result.message);
+            }
+            println!("Health state: {}", health_state_label(&result.health.state));
+            println!("Impact summary: {}", result.health.impact_summary);
+            println!("Freshness source: {}", result.health.freshness_source);
+            if !result.health.health_flags.is_empty() {
+                println!("Health flags: {}", result.health.health_flags.join(", "));
+            }
+            if !result.health.next_actions.is_empty() {
+                println!("Next actions:");
+                for (index, action) in result.health.next_actions.iter().enumerate() {
+                    println!("  {}. {}", index + 1, action);
+                }
             }
             if let Some(reuse) = result.reuse.as_ref() {
                 let mut detail = format!("decision={}", reuse.decision);
@@ -414,5 +675,65 @@ mod tests {
         fs::write(root.join(".cgrep/meta.json"), "{}").expect("write meta");
         let with_index = BuildStatus::idle(root);
         assert!(with_index.full_ready);
+    }
+
+    #[test]
+    fn retrieval_health_marks_missing_index_as_no_index() {
+        let dir = tempfile::TempDir::new().expect("tempdir");
+        let root = dir.path();
+        let status = BuildStatus::idle(root);
+        let health = derive_retrieval_health(
+            root,
+            &status,
+            &daemon_status(root),
+            None,
+            StatusSnapshot {
+                state_dir_exists: false,
+                status_file_exists: false,
+                full_index_exists: false,
+            },
+        );
+        assert_eq!(
+            health.state,
+            readiness::RetrievalHealthState::BootstrapRequired
+        );
+        assert!(health
+            .next_actions
+            .iter()
+            .any(|action| action.contains("cgrep index --embeddings off")));
+    }
+
+    #[test]
+    fn retrieval_health_marks_stale_daemon() {
+        let dir = tempfile::TempDir::new().expect("tempdir");
+        let root = dir.path();
+        fs::create_dir_all(root.join(".cgrep")).expect("mkdir .cgrep");
+        fs::write(root.join(".cgrep/meta.json"), "{}").expect("write meta");
+        let mut status = BuildStatus::idle(root);
+        status.phase = "indexing".to_string();
+        status.pid = Some(424242);
+        let daemon = DaemonStatus {
+            running: false,
+            stale: true,
+            pid: Some(424242),
+            pid_file: root.join(".cgrep/watch.pid").display().to_string(),
+            log_file: root.join(".cgrep/watch.log").display().to_string(),
+        };
+        let health = derive_retrieval_health(
+            root,
+            &status,
+            &daemon,
+            None,
+            StatusSnapshot {
+                state_dir_exists: true,
+                status_file_exists: true,
+                full_index_exists: true,
+            },
+        );
+        assert_eq!(health.state, readiness::RetrievalHealthState::StaleDaemon);
+        assert!(health
+            .health_flags
+            .iter()
+            .any(|flag| flag == "daemon_stale_pid"));
     }
 }

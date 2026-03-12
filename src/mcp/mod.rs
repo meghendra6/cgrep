@@ -4,7 +4,7 @@
 
 pub mod install;
 
-use crate::indexer::scanner::is_indexable_extension;
+use crate::indexer::readiness;
 use notify::{
     Config as NotifyConfig, Event, EventKind, RecommendedWatcher, RecursiveMode,
     Watcher as NotifyWatcher,
@@ -14,7 +14,7 @@ use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::fs::OpenOptions;
 use std::io::{self, BufRead, Read, Write};
-use std::path::{Component, Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex, OnceLock};
@@ -757,13 +757,11 @@ fn ensure_index_for_search(
     cwd: Option<&str>,
     path: Option<&str>,
 ) -> Result<BootstrapOutcome, String> {
-    let search_root = resolve_search_root(cwd, path)?;
-    let existing_index_root = cgrep::utils::find_index_root(&search_root);
-    let index_scope = existing_index_root
-        .as_ref()
-        .map(|root| root.root.clone())
-        .unwrap_or_else(|| search_root.clone());
-    if existing_index_root.is_some() {
+    let base = cwd.map(Path::new);
+    let scope = readiness::resolve_auto_index_scope(base, path, false)
+        .map_err(|err| format!("failed to resolve search root: {err}"))?;
+    let index_scope = scope.index_scope;
+    if scope.has_existing_index {
         clear_bootstrap_failure(&index_scope);
         if maybe_refresh_existing_index(cwd, &index_scope)? {
             return Ok(BootstrapOutcome::Refreshed);
@@ -785,23 +783,6 @@ fn ensure_index_for_search(
             Ok(BootstrapOutcome::FellBackToScan)
         }
     }
-}
-
-fn resolve_search_root(cwd: Option<&str>, path: Option<&str>) -> Result<PathBuf, String> {
-    let base = match cwd {
-        Some(raw) => PathBuf::from(raw),
-        None => std::env::current_dir().map_err(|err| format!("failed to resolve cwd: {err}"))?,
-    };
-    let requested = path.map(PathBuf::from).unwrap_or_else(|| base.clone());
-    let mut absolute = if requested.is_absolute() {
-        requested
-    } else {
-        base.join(requested)
-    };
-    if let Ok(canonical) = absolute.canonicalize() {
-        absolute = canonical;
-    }
-    Ok(absolute)
 }
 
 fn failure_cache() -> &'static Mutex<HashMap<String, Instant>> {
@@ -859,11 +840,13 @@ fn maybe_refresh_existing_index_on_miss(
     cwd: Option<&str>,
     path: Option<&str>,
 ) -> Result<bool, String> {
-    let search_root = resolve_search_root(cwd, path)?;
-    let Some(existing_index_root) = cgrep::utils::find_index_root(&search_root) else {
+    let base = cwd.map(Path::new);
+    let scope = readiness::resolve_auto_index_scope(base, path, false)
+        .map_err(|err| format!("failed to resolve search root: {err}"))?;
+    if !scope.has_existing_index {
         return Ok(false);
-    };
-    let index_scope = existing_index_root.root;
+    }
+    let index_scope = scope.index_scope;
     if !should_attempt_index_refresh(&index_scope, false) {
         return Ok(false);
     }
@@ -998,39 +981,7 @@ fn should_mark_scope_dirty(scope_root: &Path, event: &Event) -> bool {
     ) && event
         .paths
         .iter()
-        .any(|path| should_track_auto_index_path(scope_root, path))
-}
-
-fn should_track_auto_index_path(scope_root: &Path, path: &Path) -> bool {
-    let relative = path.strip_prefix(scope_root).unwrap_or(path);
-    if relative.as_os_str().is_empty() {
-        return false;
-    }
-
-    for component in relative.components() {
-        if let Component::Normal(name) = component {
-            let Some(name) = name.to_str() else { continue };
-            if matches!(name, ".cgrep" | ".git" | ".hg" | ".svn") {
-                return false;
-            }
-        }
-    }
-
-    let file_name = relative.file_name().and_then(|f| f.to_str()).unwrap_or("");
-    if file_name.starts_with('.')
-        || file_name.starts_with(".#")
-        || file_name.ends_with('~')
-        || file_name.ends_with(".tmp")
-        || file_name.ends_with(".swp")
-        || file_name.ends_with(".swo")
-    {
-        return false;
-    }
-
-    let Some(ext) = relative.extension().and_then(|e| e.to_str()) else {
-        return false;
-    };
-    is_indexable_extension(ext)
+        .any(|path| readiness::should_track_indexable_path(scope_root, path))
 }
 
 fn run_index_for_scope(cwd: Option<&str>, scope: &Path) -> Result<String, String> {

@@ -905,4 +905,13 @@ mod tests {
         let out = json_outline(input);
         assert!(out.contains("[3 items]"));
     }
+
+    #[test]
+    fn char_boundary_prefix_is_unicode_safe() {
+        let input = "가나다라".repeat(200);
+        let prefix = char_boundary_prefix(&input, 513);
+        assert!(prefix.is_char_boundary(prefix.len()));
+        assert_eq!(prefix.chars().count(), 513);
+        assert!(!prefix.contains('�'));
+    }
 }
